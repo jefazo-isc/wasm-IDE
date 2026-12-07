@@ -4,7 +4,7 @@
 
 const openTabs = []; // { path, name, content, scrollTop, cursorPos }
 let activeTabPath = null;
-let currentOpenedFileAbsPath = '/testLexico.txt';
+let currentOpenedFileAbsPath = '/ejercicio1.indomito';
 window.currentExt = 'indomito';
 
 const TabManager = {

@@ -163,12 +163,32 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    if (typeof VirtualFS !== 'undefined') {
-        const initFile = VirtualFS.cargarArchivo('/testLexico.txt');
-        if (initFile.success && typeof TabManager !== 'undefined') {
-            TabManager.open('/testLexico.txt', 'testLexico.txt', initFile.contenido);
-        } else if (typeof TabManager !== 'undefined') {
-            TabManager.render();
+    if (typeof VirtualFS !== 'undefined' && typeof TabManager !== 'undefined') {
+        const defaultIndomito = [
+            '/ejercicio1.indomito',
+            '/ejercicio2.indomito',
+            '/ejercicio3.indomito',
+            '/ejercicio4.indomito',
+            '/ejercicio5.indomito'
+        ];
+        let firstOpened = null;
+        for (const ruta of defaultIndomito) {
+            const res = VirtualFS.cargarArchivo(ruta);
+            if (res.success) {
+                const nombre = ruta.split('/').pop();
+                TabManager.open(ruta, nombre, res.contenido);
+                if (!firstOpened) firstOpened = ruta;
+            }
+        }
+        if (firstOpened) {
+            TabManager.activate(firstOpened);
+        } else {
+            const initFile = VirtualFS.cargarArchivo('/testLexico.txt');
+            if (initFile.success) {
+                TabManager.open('/testLexico.txt', 'testLexico.txt', initFile.contenido);
+            } else {
+                TabManager.render();
+            }
         }
     } else if (typeof TabManager !== 'undefined') {
         TabManager.render();
