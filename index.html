@@ -71,7 +71,7 @@
         
         <div class="menu-right">
             <select id="lang_mode_selector" class="top-select" onchange="cambiarModoLenguaje(this.value)" title="Seleccionar modo de lenguaje del compilador">
-                <option value="c">Modo: C (.c / .txt)</option>
+                <option value="c">Modo: Indómito / C (.indomito / .c / .txt)</option>
                 <option value="tiny">Modo: TINY (.tny)</option>
                 <option value="python">Modo: Python (.py)</option>
                 <option value="ruby">Modo: Ruby (.rb)</option>
@@ -79,16 +79,25 @@
             </select>
             <select id="example_selector" class="top-select" onchange="cargarEjemploRapido(this.value); this.value='';" title="Cargar programa de ejemplo">
                 <option value="">Ejemplos...</option>
-                <option value="factorial.rb">Ruby: factorial.rb</option>
-                <option value="sintaxis_y_bloques.rb">Ruby: sintaxis_y_bloques.rb</option>
-                <option value="error_tipado_fuerte.rb">Ruby: error_tipado_fuerte.rb</option>
-                <option value="factorial.tny">TINY: factorial.tny</option>
-                <option value="compiladores2.tny">TINY: compiladores2.tny</option>
-                <option value="rubrica_valido.tny">TINY: rubrica_valido.tny</option>
-                <option value="rubrica_errores.tny">TINY: rubrica_errores.tny</option>
-                <option value="ejemplo.c">C: factorial_simple.c</option>
-                <option value="ejemplo.py">Python: promedio.py</option>
-                <option value="ejemplo.html">HTML: demo.html</option>
+                <optgroup label="Grupo 6 — Indómito (.indomito)">
+                    <option value="ejercicio1.indomito">Indómito: ejercicio1.indomito (Secuencial)</option>
+                    <option value="ejercicio2.indomito">Indómito: ejercicio2.indomito (Selectivo)</option>
+                    <option value="ejercicio3.indomito">Indómito: ejercicio3.indomito (Hospital)</option>
+                    <option value="ejercicio4.indomito">Indómito: ejercicio4.indomito (Serie N)</option>
+                    <option value="ejercicio5.indomito">Indómito: ejercicio5.indomito (Fábricas)</option>
+                </optgroup>
+                <optgroup label="Otros lenguajes">
+                    <option value="factorial.rb">Ruby: factorial.rb</option>
+                    <option value="sintaxis_y_bloques.rb">Ruby: sintaxis_y_bloques.rb</option>
+                    <option value="error_tipado_fuerte.rb">Ruby: error_tipado_fuerte.rb</option>
+                    <option value="factorial.tny">TINY: factorial.tny</option>
+                    <option value="compiladores2.tny">TINY: compiladores2.tny</option>
+                    <option value="rubrica_valido.tny">TINY: rubrica_valido.tny</option>
+                    <option value="rubrica_errores.tny">TINY: rubrica_errores.tny</option>
+                    <option value="ejemplo.c">C: factorial_simple.c</option>
+                    <option value="ejemplo.py">Python: promedio.py</option>
+                    <option value="ejemplo.html">HTML: demo.html</option>
+                </optgroup>
             </select>
             <button class="menu-btn" onclick="nuevoArchivo()" title="Nuevo"><i data-lucide="file-plus"></i></button>
             <button class="menu-btn" onclick="guardarArchivo()" title="Guardar"><i data-lucide="save"></i></button>
@@ -250,31 +259,31 @@
     <input type="hidden" id="current_filename" value="/testLexico.txt">
 
     <!-- Módulos del Compilador Client-side -->
-    <script src="assets/js/compiler/lang.js?v=20261207_2"></script>
-    <script src="assets/js/compiler/lexer.js?v=20261207_2"></script>
-    <script src="assets/js/compiler/parser.js?v=20261207_2"></script>
+    <script src="assets/js/compiler/lang.js?v=20261207_3"></script>
+    <script src="assets/js/compiler/lexer.js?v=20261207_3"></script>
+    <script src="assets/js/compiler/parser.js?v=20261207_3"></script>
     <script src="assets/js/compiler/semantic.js?v=20261207_2"></script>
     <script src="assets/js/compiler/symbols.js?v=20261207_2"></script>
     <script src="assets/js/compiler/intermediate.js?v=20261207_2"></script>
     <script src="assets/js/compiler/runtime_env.js?v=20261119_1"></script>
     <script src="assets/js/compiler/vm.js?v=20261207_2"></script>
-    <script src="assets/js/compiler/engine.js?v=20261207_2"></script>
+    <script src="assets/js/compiler/engine.js?v=20261207_4"></script>
     
     <!-- Sistema de Archivos e IA -->
-    <script src="assets/js/fs/virtual_fs.js?v=20261119_1"></script>
+    <script src="assets/js/fs/virtual_fs.js?v=20261207_3"></script>
     <script src="assets/js/ai/ai_client.js?v=20261018_3"></script>
     
     <!-- Componentes de Interfaz y Diálogos -->
-    <script src="assets/js/ui_utils.js?v=20261018_3"></script>
+    <script src="assets/js/ui_utils.js?v=20261207_3"></script>
 
     <!-- Paneles y Visualizadores del Compilador -->
-    <script src="assets/js/compiler_panel.js?v=20261207_2"></script>
+    <script src="assets/js/compiler_panel.js?v=20261207_4"></script>
 
     <!-- Motor del Editor de Código -->
-    <script src="assets/js/editor.js?v=20261207_2"></script>
+    <script src="assets/js/editor.js?v=20261207_4"></script>
 
     <!-- Gestor de Workspace, Pestañas y Archivos -->
-    <script src="assets/js/workspace_manager.js?v=20261018_3"></script>
+    <script src="assets/js/workspace_manager.js?v=20261207_4"></script>
 
     <!-- Orquestador Principal del IDE -->
     <script src="assets/js/main.js?v=20261018_3"></script>

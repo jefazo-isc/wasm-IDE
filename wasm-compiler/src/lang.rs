@@ -12,6 +12,7 @@ pub enum Lenguaje {
 impl Lenguaje {
     pub fn from_str(s: &str) -> Self {
         match s.trim().to_lowercase().as_str() {
+            "indomito" | "c" | "txt" => Lenguaje::C,
             "tiny" | "tny" => Lenguaje::Tiny,
             "python" | "py" => Lenguaje::Python,
             "ruby" | "rb" => Lenguaje::Ruby,
@@ -22,7 +23,9 @@ impl Lenguaje {
 
     pub fn from_extension(filename: &str) -> Self {
         let lower = filename.trim().to_lowercase();
-        if lower.ends_with(".tny") {
+        if lower.ends_with(".indomito") {
+            Lenguaje::C
+        } else if lower.ends_with(".tny") {
             Lenguaje::Tiny
         } else if lower.ends_with(".py") {
             Lenguaje::Python
