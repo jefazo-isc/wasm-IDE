@@ -852,7 +852,7 @@ const DEFAULT_TM_INPUTS = {
     'ejercicio2.indomito': '8.5',
     'ejercicio3.indomito': '1, 18, 5',
     'ejercicio4.indomito': '4',
-    'ejercicio5.indomito': '2, 101, 1000000, 1000000, 1000000, 1000000, 1000000, 1000000, 3500000, 1000000, 1000000, 1000000, 1000000, 1000000, 202, 2000000, 2000000, 2000000, 2000000, 2000000, 2000000, 2500000, 2000000, 2000000, 2000000, 2000000, 2000000'
+    'ejercicio5.indomito': '3\n1  1 2 3 4 5 6 7 8 9 10 11 12\n2  10 20 30 40 50 60 70 80 90 100 110 120\n3  10 20 30 40 50 60 4000000 80 90 100 110 120'
 };
 let lastInputPresetFile = null;
 window.currentDefaultTmInputs = '5';
@@ -875,7 +875,12 @@ function leerEntradasTM() {
     const el = document.getElementById('tm_inputs_field');
     const raw = el ? el.value : (window.currentDefaultTmInputs || '5');
     if (!String(raw).trim()) return [];
-    return String(raw).split(/[,\s]+/).map(x => parseFloat(x)).filter(n => !Number.isNaN(n));
+    return String(raw)
+        .split(/[,\s]+/)
+        .map(tok => tok.trim().replace(/^(?:[Ff](?=\d+$)|[Nn]=(?=\d+$))/, ''))
+        .filter(tok => tok.length > 0)
+        .map(x => Number(x))
+        .filter(n => !Number.isNaN(n));
 }
 
 function descargarTmCode() {
@@ -947,8 +952,11 @@ function renderizarPanelEjecucionTM(panelActivo, res) {
         <div style="padding:10px; overflow:auto; height:calc(100% - 42px);">
             ${summaryHTML}
             <div class="tm-input-bar">
-                <label for="tm_inputs_field"><strong>Entradas (IN / read / scanf / input):</strong></label>
-                <input id="tm_inputs_field" type="text" value="${esc(prevInputVal)}" placeholder="Ej: 5 o 1, 18, 5 o 8.5" onkeydown="if(event.key==='Enter') compilarFase('ejecucion')">
+                <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                    <label for="tm_inputs_field"><strong>Entradas (IN / read / scanf / input):</strong></label>
+                    <span style="font-size:10.5px; color:var(--text-muted);">Separadas por espacio, coma o Enter (Ctrl+Enter ejecuta)</span>
+                </div>
+                <textarea id="tm_inputs_field" rows="4" placeholder="Ej: 5 o 1, 18, 5 o pega varias líneas de Excel" onkeydown="if(event.key==='Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); compilarFase('ejecucion'); }">${esc(prevInputVal)}</textarea>
             </div>
             <div class="execution-output" style="margin-bottom:10px;">${esc(res.output).split('\n').map((l, i) => `<div class="exec-line"><span class="exec-line-num">${i + 1}</span>${l}</div>`).join('')}</div>
             <h4 style="margin:6px 0;">Registros TM (R0..R7)</h4>
@@ -956,7 +964,7 @@ function renderizarPanelEjecucionTM(panelActivo, res) {
             <h4 style="margin:8px 0 4px;">Memoria Estática (dMem)</h4>
             ${memHTML}
             <div style="border-top:1px solid var(--border-color); padding-top:10px; margin-top:12px;">
-                <h4 style="margin:4px 0;">Pila de Activación & Montículo (Unidad III)</h4>
+                <h4 style="margin:4px 0;">Pila de Activación & Montículo (GC)</h4>
                 <div style="display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
                     <button class="subtab-btn" onclick="simularPilaUnidad3()">Simular Pila factorial(4)</button>
                     <button class="subtab-btn" onclick="agregarObjetoHeapUnidad3(true)">+ Objeto Vivo</button>
