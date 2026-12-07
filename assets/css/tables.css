@@ -54,39 +54,39 @@
 }
 
 .badge-keyword {
-    background: rgba(86, 156, 214, 0.2);
-    color: #569cd6;
-    border: 1px solid #569cd6;
+    background: rgba(86, 156, 214, 0.16);
+    color: var(--syntax-keyword);
+    border: 1px solid var(--syntax-keyword);
 }
 
 .badge-id {
-    background: rgba(156, 220, 254, 0.15);
-    color: black;
-    border: 1px solid rgba(156, 220, 254, 0.5);
+    background: rgba(156, 220, 254, 0.14);
+    color: var(--badge-id-color, var(--syntax-variable));
+    border: 1px solid var(--badge-id-color, var(--syntax-variable));
 }
 
 .badge-number {
-    background: rgba(181, 206, 168, 0.15);
-    color: #b5cea8;
-    border: 1px solid rgba(181, 206, 168, 0.5);
+    background: rgba(181, 206, 168, 0.16);
+    color: var(--syntax-number);
+    border: 1px solid var(--syntax-number);
 }
 
 .badge-string {
-    background: rgba(206, 145, 120, 0.15);
-    color: #ce9178;
-    border: 1px solid rgba(206, 145, 120, 0.5);
+    background: rgba(206, 145, 120, 0.16);
+    color: var(--syntax-string);
+    border: 1px solid var(--syntax-string);
 }
 
 .badge-operator {
-    background: rgba(212, 212, 212, 0.1);
-    color: #d4d4d4;
-    border: 1px solid rgba(212, 212, 212, 0.4);
+    background: var(--surface-card);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
 }
 
 .badge-comment {
-    background: rgba(106, 153, 85, 0.15);
-    color: #6a9955;
-    border: 1px solid rgba(106, 153, 85, 0.5);
+    background: rgba(106, 153, 85, 0.16);
+    color: var(--syntax-comment);
+    border: 1px solid var(--syntax-comment);
 }
 
 @keyframes error-pulse {

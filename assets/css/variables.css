@@ -17,6 +17,11 @@
     --accent-primary: #007acc;
     --accent-secondary: #005a9e;
     --accent-hover: #004a80;
+    --accent-success: #4ec9b0;
+    --accent-warning: #dcdcaa;
+    --accent-danger: #f44747;
+    --surface-card: rgba(255, 255, 255, 0.03);
+    --badge-id-color: #9cdcfe;
     --shadow-color: rgba(0, 0, 0, 0.7);
 
     /* Sintaxis Estándar */
@@ -43,6 +48,11 @@ body.light-theme {
     --accent-primary: #0066cc;
     --accent-secondary: #0050a0;
     --accent-hover: #004080;
+    --accent-success: #16825d;
+    --accent-warning: #bf8803;
+    --accent-danger: #cd3131;
+    --surface-card: rgba(0, 0, 0, 0.025);
+    --badge-id-color: #0050a0;
     --shadow-color: rgba(0, 0, 0, 0.15);
 
     --syntax-keyword: #0000ff;

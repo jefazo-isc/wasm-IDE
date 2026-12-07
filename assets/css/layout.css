@@ -179,6 +179,27 @@ body {
     flex-shrink: 0;
 }
 
+.explorer-header .up-btn,
+.explorer-header button {
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    padding: 4px 6px !important;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.explorer-header .up-btn:hover,
+.explorer-header button:hover {
+    background: var(--accent-primary);
+    color: #ffffff;
+    border-color: var(--accent-primary);
+}
+
 .explorer-path-bar {
     display: flex;
     padding: 5px;

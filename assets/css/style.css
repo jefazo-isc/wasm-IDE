@@ -1,11 +1,11 @@
 /* ==========================================================================
    IDE INDÓMITO - MAIN STYLESHEET (MODULAR HUB)
    ========================================================================== */
-@import url('variables.css');
-@import url('theme-rgb.css');
-@import url('layout.css');
-@import url('editor.css');
-@import url('tables.css');
-@import url('ai-panel.css');
-@import url('panels.css');
-@import url('trees.css');
+@import url('variables.css?v=20261116_2');
+@import url('theme-rgb.css?v=20261116_2');
+@import url('layout.css?v=20261116_2');
+@import url('editor.css?v=20261116_2');
+@import url('tables.css?v=20261116_2');
+@import url('ai-panel.css?v=20261116_2');
+@import url('panels.css?v=20261116_2');
+@import url('trees.css?v=20261116_2');
