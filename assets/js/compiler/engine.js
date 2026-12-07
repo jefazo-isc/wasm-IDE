@@ -19,13 +19,17 @@ const CompilerEngine = {
         if (wasmFailed) return null;
         if (typeof window !== 'undefined' && window.location && window.location.protocol === 'file:') {
             wasmFailed = true;
+            if (typeof document !== 'undefined') {
+                const st = document.getElementById('status_msg');
+                if (st) st.textContent = '⚠ Modo JS (abre con servidor HTTP para WASM)';
+            }
             return null;
         }
 
         if (!wasmInitPromise && !wasmLoadAttempted) {
             wasmLoadAttempted = true;
-            const jsUrl = new URL('dist/ide_indomito_compiler.js?v=20261207_2', _compilerBaseUrl).href;
-            const wasmUrl = new URL('dist/ide_indomito_compiler_bg.wasm?v=20261207_2', _compilerBaseUrl).href;
+            const jsUrl = new URL('dist/ide_indomito_compiler.js?v=20261207_3', _compilerBaseUrl).href;
+            const wasmUrl = new URL('dist/ide_indomito_compiler_bg.wasm?v=20261207_3', _compilerBaseUrl).href;
 
             wasmInitPromise = import(jsUrl)
                 .then(async (module) => {

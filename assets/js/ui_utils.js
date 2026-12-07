@@ -93,6 +93,7 @@ function verLogErrores() {
 async function salirIDE() {
     if (await Modals.confirm("Reiniciar Workspace", "¿Deseas reiniciar los archivos del Workspace a su estado inicial?")) {
         localStorage.removeItem('ide_indomito_virtual_workspace_v1');
+        localStorage.removeItem('ide_indomito_grupo6_seeded_v1');
         window.location.reload();
     }
 }

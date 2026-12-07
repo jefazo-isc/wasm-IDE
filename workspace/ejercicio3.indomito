@@ -1,0 +1,30 @@
+// Grupo 6 - Ejercicio 3 (Selectivo - Hospital, Tabla 2.21)
+// Costos diarios por tipo de enfermedad: 1=25, 2=16, 3=20, 4=32.
+// Pacientes con edad entre 14 y 22 anos implican un costo adicional del 10%.
+// Entradas: tipo, edad, dias -> Ejemplo: 1, 18, 5 => Salida: 137.5
+main {
+    int tipo, edad, dias;
+    float costo = 0.0;
+    scanf("%d %d %d", &tipo, &edad, &dias);
+    switch (tipo) {
+        case 1:
+            costo = dias * 25.0;
+            break;
+        case 2:
+            costo = dias * 16.0;
+            break;
+        case 3:
+            costo = dias * 20.0;
+            break;
+        case 4:
+            costo = dias * 32.0;
+            break;
+        default:
+            costo = 0.0;
+            break;
+    }
+    if (edad >= 14 && edad <= 22) {
+        costo = costo * 1.10;
+    }
+    printf("%f", costo);
+}

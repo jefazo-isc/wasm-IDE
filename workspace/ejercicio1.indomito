@@ -1,0 +1,9 @@
+// Grupo 6 - Ejercicio 1 (Secuencial)
+// Calcula e imprime el numero de segundos que hay en un determinado numero de dias.
+// Entradas: dias (entero) -> Ejemplo: 5  => Salida: 432000
+main {
+    int dias, segundos;
+    scanf("%d", &dias);
+    segundos = dias * 86400;
+    printf("%d", segundos);
+}

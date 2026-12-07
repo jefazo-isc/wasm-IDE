@@ -9,7 +9,8 @@ error_log.txt
 # Artefactos de compilación y espacio de trabajo local
 assets/js/compiler/dist/
 wasm-compiler/target/
-workspace/
+workspace/*
+!workspace/*.indomito
 
 # Archivos comprimidos y documentos binarios
 *.pdf

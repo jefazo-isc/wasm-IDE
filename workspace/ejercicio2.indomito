@@ -1,0 +1,13 @@
+// Grupo 6 - Ejercicio 2 (Selectivo)
+// Dada la calificacion de un alumno en un examen, escribe "aprobado=1"
+// si su calificacion es mayor o igual que 8 y "reprobado=0" en caso contrario.
+// Entradas: calif (real) -> Ejemplos: 8.5 => aprobado=1 | 7.5 => reprobado=0
+main {
+    float calif;
+    scanf("%f", &calif);
+    if (calif >= 8.0) {
+        printf("aprobado=1");
+    } else {
+        printf("reprobado=0");
+    }
+}

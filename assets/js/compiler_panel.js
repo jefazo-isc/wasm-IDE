@@ -475,13 +475,14 @@ async function compilarFase(fase, esTiempoReal = false) {
             let bloqueActual = null;
             let totalInstrucciones = 0;
             const formatInstruction = (inst) => {
-                const escaped = inst.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                const escaped = inst.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
                 // Etiquetas tipo L1: o L_start:
                 if (/^[A-Za-z_][A-Za-z0-9_]*:$/.test(inst.trim())) {
                     return `<span class="tac-label">${escaped}</span>`;
                 }
-                const tokenRegex = /\b(if_false|if_true|if|goto|jmp|je|jne|jl|jg|jle|jge|call|ret|READ|WRITE|int_to_float|float_to_int|halt)\b|(t\d+)\b|(L\d+)\b|([0-9]+(?:\.[0-9]+)?)\b|([\$a-zA-Z_][a-zA-Z0-9_]*)|([=!<>]=|[=+\-*\/^%<>!&|]+)|(\S+)/g;
-                return escaped.replace(tokenRegex, (match, kw, temp, label, num, id, op, other) => {
+                const tokenRegex = /("(?:\\.|[^"\\])*")|\b(if_false|if_true|if|goto|jmp|je|jne|jl|jg|jle|jge|call|ret|READ|WRITE|int_to_float|float_to_int|halt)\b|\b(t\d+)\b|\b(L\d+)\b|\b([0-9]+(?:\.[0-9]+)?)\b|([\$a-zA-Z_][a-zA-Z0-9_]*)|(&lt;=&gt;|&lt;=|&gt;=|&lt;&lt;|&gt;&gt;|&lt;|&gt;|&amp;&amp;|&amp;|[=!]=|[=+\-*\/^%!|]+)|(\S+)/g;
+                return escaped.replace(tokenRegex, (match, str, kw, temp, label, num, id, op, other) => {
+                    if (str) return `<span class="syntax-string">${str}</span>`;
                     if (kw) return `<span class="tac-keyword">${kw}</span>`;
                     if (temp) return `<span class="tac-temp">${temp}</span>`;
                     if (label) return `<span class="tac-label-ref">${label}</span>`;
@@ -563,7 +564,7 @@ async function compilarFase(fase, esTiempoReal = false) {
             let subTabsHTML = '';
             let extraPanelsHTML = '';
             if (report) {
-                const esc = (s) => String(s ?? '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
                 const cuadRows = (report.cuadruplos || []).map(c =>
                     `<tr><td>${c.idx}</td><td><span class="badge-tipo badge-keyword">${esc(c.op)}</span></td><td>${esc(c.arg1)}</td><td>${esc(c.arg2)}</td><td><strong>${esc(c.res)}</strong></td></tr>`
                 ).join('') || '<tr><td colspan="5">Sin cuádruplos</td></tr>';
@@ -630,7 +631,7 @@ async function compilarFase(fase, esTiempoReal = false) {
             const opt = res && res.opt ? res.opt : null;
             const tm = res && res.tm ? res.tm : null;
             window.lastTmCodeRaw = tm ? tm.codigo_tm : '';
-            const esc = (s) => String(s ?? '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
             let html = `
                 <div class="panel-header-sticky" style="display:flex; justify-content:space-between; align-items:center;">
                     <div style="font-size:11px; color:var(--text-muted);">Optimización (Bloques Básicos / Mirilla) & Código Objeto TM</div>
@@ -676,7 +677,7 @@ async function compilarFase(fase, esTiempoReal = false) {
                             <thead><tr><th>Paradigma</th><th>Ejemplo en este IDE</th><th>Estrategia de Compilación / Ejecución</th></tr></thead>
                             <tbody>
                                 <tr><td><strong>Orientado a Objetos Puro / Dinámico</strong></td><td><b>Ruby</b> (<code>.rb</code>)</td><td>En producción: Lexer/Ripper → AST/Prism → Bytecode YARV + YJIT. En este IDE: sigils (<code>@</code>,<code>@@</code>,<code>$</code>), tipado fuerte, <code>&lt;=&gt;</code>, bloques → TAC / TM.</td></tr>
-                                <tr><td><strong>Estructurado / Imperativo</strong></td><td><b>C / TINY</b> (<code>.c</code>, <code>.tny</code>)</td><td>AST → TAC → Código Objeto <code>.tm</code> → Máquina Virtual TM (registros R0..R7).</td></tr>
+                                <tr><td><strong>Estructurado / Imperativo</strong></td><td><b>Indómito / C / TINY</b> (<code>.indomito</code>, <code>.c</code>, <code>.tny</code>)</td><td>AST → TAC → Código Objeto <code>.tm</code> → Máquina Virtual TM / TM-FP (registros R0..R7).</td></tr>
                                 <tr><td><strong>Multiparadigma / Dinámico</strong></td><td><b>Python</b> (<code>.py</code>)</td><td>Indentación (INDENT/DEDENT), inferencia dinámica de tipos → TAC / VM.</td></tr>
                                 <tr><td><strong>Declarativo / Marcado</strong></td><td><b>HTML</b> (<code>.html</code>)</td><td>Análisis léxico de etiquetas → Árbol DOM → Renderizado en motor del navegador.</td></tr>
                                 <tr><td><strong>Orientado a Objetos Clásico</strong></td><td>Java / C++ / C#</td><td>Tablas de métodos virtuales (vtable), herencia, objetos en Heap + GC.</td></tr>
@@ -878,11 +879,35 @@ function cambiarSubTabIntermedio(tab, btn) {
     }
 }
 
+const DEFAULT_TM_INPUTS = {
+    'ejercicio1.indomito': '5',
+    'ejercicio2.indomito': '8.5',
+    'ejercicio3.indomito': '1, 18, 5',
+    'ejercicio4.indomito': '4',
+    'ejercicio5.indomito': '2, 101, 1000000, 1000000, 1000000, 1000000, 1000000, 1000000, 3500000, 1000000, 1000000, 1000000, 1000000, 1000000, 202, 2000000, 2000000, 2000000, 2000000, 2000000, 2000000, 2500000, 2000000, 2000000, 2000000, 2000000, 2000000'
+};
+let lastInputPresetFile = null;
+window.currentDefaultTmInputs = '5';
+
+function syncDefaultInputsForFile(filename) {
+    const base = String(filename || '').split('/').pop().toLowerCase();
+    if (!base || base === lastInputPresetFile) return;
+    lastInputPresetFile = base;
+    const preset = Object.prototype.hasOwnProperty.call(DEFAULT_TM_INPUTS, base)
+        ? DEFAULT_TM_INPUTS[base]
+        : '5';
+    window.currentDefaultTmInputs = preset;
+    const el = document.getElementById('tm_inputs_field');
+    if (el) {
+        el.value = preset;
+    }
+}
+
 function leerEntradasTM() {
     const el = document.getElementById('tm_inputs_field');
-    if (!el) return [5];
-    if (!el.value.trim()) return [];
-    return el.value.split(/[,\s]+/).map(x => parseFloat(x)).filter(n => !Number.isNaN(n));
+    const raw = el ? el.value : (window.currentDefaultTmInputs || '5');
+    if (!String(raw).trim()) return [];
+    return String(raw).split(/[,\s]+/).map(x => parseFloat(x)).filter(n => !Number.isNaN(n));
 }
 
 function descargarTmCode() {
@@ -896,8 +921,10 @@ function descargarTmCode() {
 
 function renderizarPanelEjecucionTM(panelActivo, res) {
     const st = res.state;
-    const esc = (s) => String(s ?? '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const prevInputVal = document.getElementById('tm_inputs_field') ? document.getElementById('tm_inputs_field').value : '5';
+    const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const prevInputVal = document.getElementById('tm_inputs_field')
+        ? document.getElementById('tm_inputs_field').value
+        : (window.currentDefaultTmInputs || '5');
     let regsHTML = '';
     let memHTML = '';
     if (st) {
@@ -928,7 +955,9 @@ function renderizarPanelEjecucionTM(panelActivo, res) {
         ? `<div class="heap-blocks-grid">` + RuntimeEnvSimulator.heapBlocks.map(b => `<span class="heap-block-card ${b.reachable ? '' : 'garbage'}">${esc(b.id)}: ${esc(b.label)} (${b.size}B)</span>`).join('') + `</div>`
         : '';
 
-    const langBadge = typeof LanguageMode !== 'undefined' ? LanguageMode.getMode().toUpperCase() : 'C';
+    const langBadge = typeof LanguageMode !== 'undefined'
+        ? (typeof LanguageMode.getDisplayName === 'function' ? LanguageMode.getDisplayName() : LanguageMode.getMode().toUpperCase())
+        : 'INDÓMITO / C';
     const summaryHTML = st ? `
         <div class="review-summary-bar">
             <span class="review-pill">Modo: ${esc(langBadge)}</span>
@@ -951,7 +980,7 @@ function renderizarPanelEjecucionTM(panelActivo, res) {
             ${summaryHTML}
             <div class="tm-input-bar">
                 <label for="tm_inputs_field"><strong>Entradas (IN / read / scanf / input):</strong></label>
-                <input id="tm_inputs_field" type="text" value="${esc(prevInputVal)}" placeholder="Ej: 5 o 1, 18, 5 o 8.5">
+                <input id="tm_inputs_field" type="text" value="${esc(prevInputVal)}" placeholder="Ej: 5 o 1, 18, 5 o 8.5" onkeydown="if(event.key==='Enter') compilarFase('ejecucion')">
             </div>
             <div class="execution-output" style="margin-bottom:10px;">${esc(res.output).split('\n').map((l, i) => `<div class="exec-line"><span class="exec-line-num">${i + 1}</span>${l}</div>`).join('')}</div>
             <h4 style="margin:6px 0;">Registros TM (R0..R7)</h4>
@@ -1086,12 +1115,19 @@ async function revisarTodoParaMaestra() {
     await compilarFase('lexico', true);
     await compilarFase('sintactico', true);
     await compilarFase('semantico', true);
+    window.lastTmRun = null;
     await compilarFase('ejecucion');
+    const execTab = document.querySelector('.right-panels .tab[onclick*="ejecucion"]');
+    if (execTab) {
+        const execOk = lang === 'html' ? true : Boolean(window.lastTmRun && window.lastTmRun.success);
+        execTab.classList.add(execOk ? 'tab-status-ok' : 'tab-status-err');
+    }
 }
 
 function cambiarModoLenguaje(modo) {
     if (typeof LanguageMode !== 'undefined') LanguageMode.setMode(modo, true);
     resetearUltimoCodigoCompilado();
+    if (typeof handleInput === 'function') handleInput(false);
     const tabActiva = document.querySelector('.right-panels .tab.active');
     if (tabActiva) {
         const m = (tabActiva.getAttribute('onclick') || '').match(/showRightPanel\(event,\s*['"]([^'"]+)['"]\)/);
@@ -1101,7 +1137,13 @@ function cambiarModoLenguaje(modo) {
 
 function cargarEjemploRapido(nombre) {
     if (!nombre) return;
+    const vfsDefaults = (typeof VirtualFS !== 'undefined' && VirtualFS.defaultFiles) ? VirtualFS.defaultFiles : {};
     const ejemplos = {
+        'ejercicio1.indomito': vfsDefaults['/ejercicio1.indomito'] || `// Grupo 6 - Ejercicio 1 (Secuencial)\n// Calcula e imprime el numero de segundos que hay en un determinado numero de dias.\n// Entradas: dias (entero) -> Ejemplo: 5  => Salida: 432000\nmain {\n    int dias, segundos;\n    scanf("%d", &dias);\n    segundos = dias * 86400;\n    printf("%d", segundos);\n}\n`,
+        'ejercicio2.indomito': vfsDefaults['/ejercicio2.indomito'] || `// Grupo 6 - Ejercicio 2 (Selectivo)\n// Dada la calificacion de un alumno en un examen, escribe "aprobado=1"\n// si su calificacion es mayor o igual que 8 y "reprobado=0" en caso contrario.\n// Entradas: calif (real) -> Ejemplos: 8.5 => aprobado=1 | 7.5 => reprobado=0\nmain {\n    float calif;\n    scanf("%f", &calif);\n    if (calif >= 8.0) {\n        printf("aprobado=1");\n    } else {\n        printf("reprobado=0");\n    }\n}\n`,
+        'ejercicio3.indomito': vfsDefaults['/ejercicio3.indomito'] || `// Grupo 6 - Ejercicio 3 (Selectivo - Hospital, Tabla 2.21)\n// Costos diarios por tipo de enfermedad: 1=25, 2=16, 3=20, 4=32.\n// Pacientes con edad entre 14 y 22 anos implican un costo adicional del 10%.\n// Entradas: tipo, edad, dias -> Ejemplo: 1, 18, 5 => Salida: 137.5\nmain {\n    int tipo, edad, dias;\n    float costo = 0.0;\n    scanf("%d %d %d", &tipo, &edad, &dias);\n    switch (tipo) {\n        case 1:\n            costo = dias * 25.0;\n            break;\n        case 2:\n            costo = dias * 16.0;\n            break;\n        case 3:\n            costo = dias * 20.0;\n            break;\n        case 4:\n            costo = dias * 32.0;\n            break;\n        default:\n            costo = 0.0;\n            break;\n    }\n    if (edad >= 14 && edad <= 22) {\n        costo = costo * 1.10;\n    }\n    printf("%f", costo);\n}\n`,
+        'ejercicio4.indomito': vfsDefaults['/ejercicio4.indomito'] || `// Grupo 6 - Ejercicio 4 (Repetitivo)\n// Lee un numero entero N y calcula la serie: 1 - 1/2 + 1/3 - 1/4 + ... +/- 1/N\n// Entradas: n (entero) -> Ejemplo: 4 => Salida: 0.583333333333\nmain {\n    int n, i;\n    float suma = 0.0;\n    float termino;\n    scanf("%d", &n);\n    for (i = 1; i <= n; i++) {\n        termino = 1.0 / i;\n        if (i % 2 == 0) {\n            suma -= termino;\n        } else {\n            suma += termino;\n        }\n    }\n    printf("%f", suma);\n}\n`,
+        'ejercicio5.indomito': vfsDefaults['/ejercicio5.indomito'] || `// Grupo 6 - Ejercicio 5 (Repetitivo - Secretaria de Industrias)\n// Entradas: N, y por cada fabrica i: clave (entero) y 12 meses (reales).\n// Calcula e imprime:\n//   d) Totales anuales de produccion de cada fabrica\n//   e) Clave y total de la fabrica que mas produjo en el ano\n//   f) Claves de fabricas cuya produccion en julio (mes 7) supero 3000000\nmain {\n    int n, i, j, clave, mejor_clave;\n    float mes, total_anual, max_prod;\n    scanf("%d", &n);\n    max_prod = 0.0;\n    mejor_clave = 0;\n    i = 1;\n    while (i <= n) {\n        scanf("%d", &clave);\n        total_anual = 0.0;\n        j = 1;\n        while (j <= 12) {\n            scanf("%f", &mes);\n            total_anual = total_anual + mes;\n            if (j == 7 && mes > 3000000.0) {\n                printf("Fabrica con julio superior a 3000000:");\n                printf("%d", clave);\n            }\n            j++;\n        }\n        printf("Total anual de fabrica:");\n        printf("%d", clave);\n        printf("%f", total_anual);\n        if (i == 1 || total_anual > max_prod) {\n            max_prod = total_anual;\n            mejor_clave = clave;\n        }\n        i++;\n    }\n    if (n > 0) {\n        printf("Fabrica con mayor produccion anual:");\n        printf("%d", mejor_clave);\n        printf("%f", max_prod);\n    }\n}\n`,
         'factorial.rb': `# Factorial en Ruby (Unidades I-V)\nx = gets.to_i\nfact = 1\nwhile x > 0\n  fact = fact * x\n  x -= 1\nend\nputs fact\n`,
         'sintaxis_y_bloques.rb': `# Sintaxis Ruby: sigils, <=>, unless, rangos y bloques\nPI = 3\n@nivel = 5 <=> 8\n@@estado = 8 <=> 8\n$mayor = 9 <=> 2\nputs @nivel\nputs @@estado\nputs $mayor\nunless @nivel > 0\n  (1..4).each { |n| puts n * n }\nend\n`,
         'error_tipado_fuerte.rb': `# Prueba de Tipado Fuerte y NameError en Ruby\nnombre = "Ruby"\nnumero = 5\nmezcla = nombre + numero\nputs no_definida\n`,
@@ -1120,7 +1162,7 @@ function cargarEjemploRapido(nombre) {
         VirtualFS.guardarArchivo(ruta, codigo);
     }
     if (typeof TabManager !== 'undefined') {
-        TabManager.open(ruta, nombre, codigo);
+        TabManager.open(ruta, nombre, codigo, true);
     } else {
         const editor = document.getElementById('editor');
         if (editor) {
@@ -1157,3 +1199,4 @@ window.cambiarModoLenguaje = cambiarModoLenguaje;
 window.cargarEjemploRapido = cargarEjemploRapido;
 window.revisarTodoParaMaestra = revisarTodoParaMaestra;
 window.leerEntradasTM = leerEntradasTM;
+window.syncDefaultInputsForFile = syncDefaultInputsForFile;

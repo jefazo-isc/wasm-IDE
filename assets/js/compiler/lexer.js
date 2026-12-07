@@ -6,6 +6,7 @@ const Lexer = {
     patrones: [
         { tipo: 'COM_MULTI',     regex: /^\/\*[\s\S]*?\*\// },
         { tipo: 'COM_SIMPLE',    regex: /^\/\/[^\n]*/ },
+        { tipo: 'PREPROCESADOR', regex: /^#\s*(?:include|define)[^\n]*/ },
         { tipo: 'RESERVADA',     regex: /^(if|else|end|do|while|for|switch|case|default|break|continue|return|void|int|float|double|bool|char|main|cin|cout|printf|scanf|real|then|until|true|false)\b/ },
         { tipo: 'ID',            regex: /^[a-zA-Z_][a-zA-Z0-9_]*/ },
         { tipo: 'NUM_REAL',      regex: /^[0-9]+\.[0-9]+/ },
@@ -74,7 +75,7 @@ const Lexer = {
                             lexema: lexema_mostrar,
                             msg: 'Número malformado'
                         });
-                    } else if (tipo !== 'COM_MULTI' && tipo !== 'COM_SIMPLE') {
+                    } else if (tipo !== 'COM_MULTI' && tipo !== 'COM_SIMPLE' && tipo !== 'PREPROCESADOR') {
                         tokens.push({
                             linea: linea_actual,
                             col: col_actual,

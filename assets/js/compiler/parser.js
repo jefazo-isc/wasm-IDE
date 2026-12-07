@@ -52,7 +52,9 @@ class Parser {
             }
             switch (this.current().lexema) {
                 case 'int': case 'float': case 'double': case 'bool': case 'real':
-                case 'if': case 'while': case 'do': case 'cin': case 'cout':
+                case 'if': case 'while': case 'do': case 'for': case 'switch':
+                case 'case': case 'default': case 'cin': case 'cout':
+                case 'printf': case 'scanf': case 'return':
                 case '}': case 'end': case 'else': case 'then':
                     return;
             }
@@ -82,7 +84,20 @@ class Parser {
     programa() {
         const tMain = this.current();
 
-        if (!this.matchLexema('main')) {
+        // Soportar tanto `main {` (Indómito) como `int main() {` / `void main() {` (C estándar)
+        if ((tMain.lexema === 'int' || tMain.lexema === 'void')
+            && this.pos + 1 < this.total
+            && this.tokens[this.pos + 1].lexema === 'main') {
+            this.advance(); // int/void
+            this.advance(); // main
+            if (this.current().lexema === '(') {
+                this.advance();
+                while (this.current().tipo !== 'EOF' && this.current().lexema !== ')') {
+                    this.advance();
+                }
+                if (this.current().lexema === ')') this.advance();
+            }
+        } else if (!this.matchLexema('main')) {
             this.error("El programa debe iniciar con 'main'");
             this.synchronize();
         }
@@ -304,6 +319,9 @@ class Parser {
             case 'switch': return this.sent_switch_c();
             case 'cin': return this.sent_in();
             case 'cout': return this.sent_in_out('cout');
+            case 'printf': return this.sent_printf();
+            case 'scanf': return this.sent_scanf();
+            case 'return': return this.sent_return();
             case 'int': case 'float': case 'double': case 'bool': case 'real': case 'char':
                 this.error("Declaración de variable no permitida en este ámbito");
                 this.panicMode = false;
@@ -845,6 +863,68 @@ class Parser {
         } else {
             return this.expresion();
         }
+    }
+
+    sent_printf() {
+        const t = this.current();
+        this.advance(); // printf
+        const args = [];
+        if (this.matchLexema('(')) {
+            while (this.current().tipo !== 'EOF' && this.current().lexema !== ')') {
+                if (this.current().tipo === 'CADENA') {
+                    const s = this.current();
+                    this.advance();
+                    if (this.current().lexema === ',') {
+                        this.advance();
+                    } else if (args.length === 0) {
+                        args.push({ name: 'Cadena: ' + s.lexema, linea: s.linea });
+                    }
+                } else {
+                    const e = this.expresion();
+                    if (e) args.push(e);
+                    else this.advance();
+                    if (this.current().lexema === ',') this.advance();
+                }
+            }
+            this.matchLexema(')');
+        }
+        this.matchLexema(';');
+        return { name: 'Salida (cout)', linea: t.linea, children: args };
+    }
+
+    sent_scanf() {
+        const t = this.current();
+        this.advance(); // scanf
+        const nodos = [];
+        if (this.matchLexema('(')) {
+            if (this.current().tipo === 'CADENA') this.advance();
+            while (this.current().tipo !== 'EOF' && this.current().lexema !== ')') {
+                if (this.current().lexema === ',' || this.current().lexema === '&') {
+                    this.advance();
+                    continue;
+                }
+                const idTok = this.current();
+                if (idTok.tipo === 'ID') {
+                    nodos.push({ name: 'Destino: ' + idTok.lexema, linea: idTok.linea });
+                }
+                this.advance();
+            }
+            this.matchLexema(')');
+        }
+        this.matchLexema(';');
+        return { name: 'Entrada (cin)', linea: t.linea, children: nodos };
+    }
+
+    sent_return() {
+        const t = this.current();
+        this.advance(); // return
+        const children = [];
+        if (this.current().lexema !== ';' && this.current().tipo !== 'EOF') {
+            const e = this.expresion();
+            if (e) children.push(e);
+        }
+        this.matchLexema(';');
+        return { name: 'Retornar', linea: t.linea, children };
     }
 
     // ---------------- PRECEDENCIA Y ASOCIATIVIDAD ----------------

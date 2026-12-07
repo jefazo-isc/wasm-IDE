@@ -1,0 +1,41 @@
+// Grupo 6 - Ejercicio 5 (Repetitivo - Secretaria de Industrias)
+// Entradas: N, y por cada fabrica i: clave (entero) y 12 meses (reales).
+// Calcula e imprime:
+//   d) Totales anuales de produccion de cada fabrica
+//   e) Clave y total de la fabrica que mas produjo en el ano
+//   f) Claves de fabricas cuya produccion en julio (mes 7) supero 3000000
+main {
+    int n, i, j, clave, mejor_clave;
+    float mes, total_anual, max_prod;
+    scanf("%d", &n);
+    max_prod = 0.0;
+    mejor_clave = 0;
+    i = 1;
+    while (i <= n) {
+        scanf("%d", &clave);
+        total_anual = 0.0;
+        j = 1;
+        while (j <= 12) {
+            scanf("%f", &mes);
+            total_anual = total_anual + mes;
+            if (j == 7 && mes > 3000000.0) {
+                printf("Fabrica con julio superior a 3000000:");
+                printf("%d", clave);
+            }
+            j++;
+        }
+        printf("Total anual de fabrica:");
+        printf("%d", clave);
+        printf("%f", total_anual);
+        if (i == 1 || total_anual > max_prod) {
+            max_prod = total_anual;
+            mejor_clave = clave;
+        }
+        i++;
+    }
+    if (n > 0) {
+        printf("Fabrica con mayor produccion anual:");
+        printf("%d", mejor_clave);
+        printf("%f", max_prod);
+    }
+}

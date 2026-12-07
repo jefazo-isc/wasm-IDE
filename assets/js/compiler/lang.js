@@ -7,6 +7,7 @@ const LanguageMode = {
 
     fromExtension(filename) {
         const lower = String(filename || '').trim().toLowerCase();
+        if (lower.endsWith('.indomito')) return 'c';
         if (lower.endsWith('.tny')) return 'tiny';
         if (lower.endsWith('.py')) return 'python';
         if (lower.endsWith('.rb')) return 'ruby';
@@ -22,8 +23,9 @@ const LanguageMode = {
     },
 
     setMode(mode, isManual = false) {
+        const normalized = String(mode || '').trim().toLowerCase() === 'indomito' ? 'c' : String(mode || '').trim().toLowerCase();
         const valid = ['c', 'tiny', 'python', 'ruby', 'html'];
-        this.current = valid.includes(mode) ? mode : 'c';
+        this.current = valid.includes(normalized) ? normalized : 'c';
         this.manualOverride = Boolean(isManual);
         if (typeof document !== 'undefined') {
             const sel = document.getElementById('lang_mode_selector');
@@ -46,6 +48,22 @@ const LanguageMode = {
             }
         }
         return this.current;
+    },
+
+    getDisplayName(filename = null) {
+        const mode = this.getMode();
+        if (mode === 'c') {
+            const fname = filename !== null
+                ? String(filename)
+                : (typeof document !== 'undefined' && document.getElementById('current_filename')
+                    ? document.getElementById('current_filename').value
+                    : '');
+            if (String(fname || '').trim().toLowerCase().endsWith('.indomito')) {
+                return 'INDÓMITO';
+            }
+            return 'INDÓMITO / C';
+        }
+        return mode.toUpperCase();
     }
 };
 

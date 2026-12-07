@@ -11,6 +11,122 @@ const VirtualFS = {
 
     // Archivos por defecto al iniciar por primera vez
     defaultFiles: {
+        '/ejercicio1.indomito': `// Grupo 6 - Ejercicio 1 (Secuencial)
+// Calcula e imprime el numero de segundos que hay en un determinado numero de dias.
+// Entradas: dias (entero) -> Ejemplo: 5  => Salida: 432000
+main {
+    int dias, segundos;
+    scanf("%d", &dias);
+    segundos = dias * 86400;
+    printf("%d", segundos);
+}
+`,
+        '/ejercicio2.indomito': `// Grupo 6 - Ejercicio 2 (Selectivo)
+// Dada la calificacion de un alumno en un examen, escribe "aprobado=1"
+// si su calificacion es mayor o igual que 8 y "reprobado=0" en caso contrario.
+// Entradas: calif (real) -> Ejemplos: 8.5 => aprobado=1 | 7.5 => reprobado=0
+main {
+    float calif;
+    scanf("%f", &calif);
+    if (calif >= 8.0) {
+        printf("aprobado=1");
+    } else {
+        printf("reprobado=0");
+    }
+}
+`,
+        '/ejercicio3.indomito': `// Grupo 6 - Ejercicio 3 (Selectivo - Hospital, Tabla 2.21)
+// Costos diarios por tipo de enfermedad: 1=25, 2=16, 3=20, 4=32.
+// Pacientes con edad entre 14 y 22 anos implican un costo adicional del 10%.
+// Entradas: tipo, edad, dias -> Ejemplo: 1, 18, 5 => Salida: 137.5
+main {
+    int tipo, edad, dias;
+    float costo = 0.0;
+    scanf("%d %d %d", &tipo, &edad, &dias);
+    switch (tipo) {
+        case 1:
+            costo = dias * 25.0;
+            break;
+        case 2:
+            costo = dias * 16.0;
+            break;
+        case 3:
+            costo = dias * 20.0;
+            break;
+        case 4:
+            costo = dias * 32.0;
+            break;
+        default:
+            costo = 0.0;
+            break;
+    }
+    if (edad >= 14 && edad <= 22) {
+        costo = costo * 1.10;
+    }
+    printf("%f", costo);
+}
+`,
+        '/ejercicio4.indomito': `// Grupo 6 - Ejercicio 4 (Repetitivo)
+// Lee un numero entero N y calcula la serie: 1 - 1/2 + 1/3 - 1/4 + ... +/- 1/N
+// Entradas: n (entero) -> Ejemplo: 4 => Salida: 0.583333333333
+main {
+    int n, i;
+    float suma = 0.0;
+    float termino;
+    scanf("%d", &n);
+    for (i = 1; i <= n; i++) {
+        termino = 1.0 / i;
+        if (i % 2 == 0) {
+            suma -= termino;
+        } else {
+            suma += termino;
+        }
+    }
+    printf("%f", suma);
+}
+`,
+        '/ejercicio5.indomito': `// Grupo 6 - Ejercicio 5 (Repetitivo - Secretaria de Industrias)
+// Entradas: N, y por cada fabrica i: clave (entero) y 12 meses (reales).
+// Calcula e imprime:
+//   d) Totales anuales de produccion de cada fabrica
+//   e) Clave y total de la fabrica que mas produjo en el ano
+//   f) Claves de fabricas cuya produccion en julio (mes 7) supero 3000000
+main {
+    int n, i, j, clave, mejor_clave;
+    float mes, total_anual, max_prod;
+    scanf("%d", &n);
+    max_prod = 0.0;
+    mejor_clave = 0;
+    i = 1;
+    while (i <= n) {
+        scanf("%d", &clave);
+        total_anual = 0.0;
+        j = 1;
+        while (j <= 12) {
+            scanf("%f", &mes);
+            total_anual = total_anual + mes;
+            if (j == 7 && mes > 3000000.0) {
+                printf("Fabrica con julio superior a 3000000:");
+                printf("%d", clave);
+            }
+            j++;
+        }
+        printf("Total anual de fabrica:");
+        printf("%d", clave);
+        printf("%f", total_anual);
+        if (i == 1 || total_anual > max_prod) {
+            max_prod = total_anual;
+            mejor_clave = clave;
+        }
+        i++;
+    }
+    if (n > 0) {
+        printf("Fabrica con mayor produccion anual:");
+        printf("%d", mejor_clave);
+        printf("%f", max_prod);
+    }
+}
+`,
         '/testLexico.txt': `main sum@r 3.14+main)if{32.algo
 34.34.34.34
 {
@@ -134,11 +250,24 @@ puts fact`
     init() {
         try {
             const saved = localStorage.getItem(this.storageKey);
+            const seedKey = 'ide_indomito_grupo6_seeded_v1';
             if (saved) {
                 this.files = JSON.parse(saved);
+                if (!localStorage.getItem(seedKey)) {
+                    let changed = false;
+                    for (const key of Object.keys(this.defaultFiles)) {
+                        if (key.endsWith('.indomito') && !Object.prototype.hasOwnProperty.call(this.files, key)) {
+                            this.files[key] = this.defaultFiles[key];
+                            changed = true;
+                        }
+                    }
+                    if (changed) this.persist();
+                    localStorage.setItem(seedKey, '1');
+                }
             } else {
                 this.files = { ...this.defaultFiles };
                 this.persist();
+                localStorage.setItem(seedKey, '1');
             }
         } catch (e) {
             console.error("Error inicializando VirtualFS:", e);
@@ -383,8 +512,8 @@ puts fact`
             try {
                 const [fileHandle] = await window.showOpenFilePicker({
                     types: [{
-                        description: 'Archivos de código',
-                        accept: { 'text/plain': ['.txt', '.cpp', '.c', '.tny', '.py', '.rb', '.html', '.ide'] }
+                        description: 'Archivos de código (Indómito / C / TINY / Python / Ruby / HTML)',
+                        accept: { 'text/plain': ['.indomito', '.c', '.txt', '.cpp', '.tny', '.py', '.rb', '.html', '.ide'] }
                     }]
                 });
                 const file = await fileHandle.getFile();
@@ -403,7 +532,7 @@ puts fact`
         return new Promise((resolve) => {
             const input = document.createElement('input');
             input.type = 'file';
-            input.accept = '.txt,.cpp,.c,.tny,.py,.rb,.html,.ide,text/*';
+            input.accept = '.indomito,.c,.txt,.cpp,.tny,.py,.rb,.html,.ide,text/*';
             input.onchange = async (e) => {
                 const file = e.target.files[0];
                 if (!file) return resolve({ success: false, cancelado: true });
@@ -421,10 +550,10 @@ puts fact`
         if ('showSaveFilePicker' in window) {
             try {
                 const handle = await window.showSaveFilePicker({
-                    suggestedName: nombre || 'archivo.txt',
+                    suggestedName: nombre || 'archivo.indomito',
                     types: [{
-                        description: 'Archivo de código',
-                        accept: { 'text/plain': ['.txt', '.cpp', '.c', '.tny', '.py', '.rb', '.html', '.ide'] }
+                        description: 'Archivo de código (Indómito / C / TINY / Python / Ruby / HTML)',
+                        accept: { 'text/plain': ['.indomito', '.c', '.txt', '.cpp', '.tny', '.py', '.rb', '.html', '.ide'] }
                     }]
                 });
                 const writable = await handle.createWritable();
@@ -448,7 +577,7 @@ puts fact`
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = nombre || 'archivo.txt';
+        a.download = nombre || 'archivo.indomito';
         document.body.appendChild(a);
         a.click();
         setTimeout(() => {

@@ -5,13 +5,20 @@
 const openTabs = []; // { path, name, content, scrollTop, cursorPos }
 let activeTabPath = null;
 let currentOpenedFileAbsPath = '/testLexico.txt';
-window.currentExt = 'txt';
+window.currentExt = 'indomito';
 
 const TabManager = {
     /** Abre o enfoca una pestaña. Si ya existe, la activa; si no, la crea. */
-    open(path, name, content) {
+    open(path, name, content, forceReload = false) {
         const existing = openTabs.find(t => t.path === path);
         if (existing) {
+            if (forceReload) {
+                existing.content = content ?? '';
+                const dom = window.DOM || {};
+                if (path === activeTabPath && dom.editor) {
+                    dom.editor.value = existing.content;
+                }
+            }
             this.activate(path);
             return;
         }
@@ -197,7 +204,7 @@ async function nuevoArchivo() {
     const dom = window.DOM || {};
     const rutaBase = dom.workspacePath?.value.trim() || '/';
     let error = '';
-    let defName = 'codigo.' + (window.currentExt || 'txt');
+    let defName = 'codigo.' + (window.currentExt || 'indomito');
     while (true) {
         const msg = (error ? `<div style="color:#ff6666; margin-bottom:8px; font-size:13px;">⚠ ${error}</div>` : '') + `Nombre del archivo en <b>${rutaBase}</b>:`;
         if (error) {
@@ -257,7 +264,8 @@ async function guardarArchivo() {
 async function guardarComoArchivo() {
     const dom = window.DOM || {};
     TabManager.syncActive();
-    const nombreActual = (dom.currentFilename ? dom.currentFilename.value.replace(/^\//, '') : '') || 'archivo.txt';
+    const rawName = dom.currentFilename ? dom.currentFilename.value.replace(/^\//, '').trim() : '';
+    const nombreActual = (!rawName || rawName === 'Sin título') ? 'archivo.indomito' : rawName;
     const contenido = dom.editor ? dom.editor.value : '';
 
     if (typeof VirtualFS !== 'undefined' && 'showSaveFilePicker' in window) {
@@ -287,7 +295,7 @@ async function abrirArchivo() {
     if (typeof VirtualFS !== 'undefined') {
         const res = await VirtualFS.abrirArchivoDesdeDisco();
         if (res && res.success) {
-            TabManager.open(res.ruta, res.nombre, res.contenido);
+            TabManager.open(res.ruta, res.nombre, res.contenido, true);
             cargarExplorador();
             mostrarNotificacion('<i data-lucide="upload" style="width:14px; height:14px; display:inline-block; vertical-align:-2px; margin-right:4px;"></i> Archivo importado');
         }

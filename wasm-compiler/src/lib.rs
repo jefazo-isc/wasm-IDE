@@ -730,4 +730,87 @@ until 0"#;
         assert!(!inter_sc.backpatching.instrucciones.iter().any(|l| l.contains("if true != 0")),
             "Backpatching no debe emitir `if true != 0`: {:?}", inter_sc.backpatching.instrucciones);
     }
+
+    #[test]
+    fn test_extension_indomito_y_archivos_grupo6() {
+        assert_eq!(Lenguaje::from_extension("ejercicio1.indomito"), Lenguaje::C);
+        assert_eq!(Lenguaje::from_extension("PROGRAMA.INDOMITO"), Lenguaje::C);
+        assert_eq!(Lenguaje::from_extension("ejemplo.c"), Lenguaje::C);
+        assert_eq!(Lenguaje::from_extension("notas.txt"), Lenguaje::C);
+        assert_eq!(Lenguaje::from_extension("factorial.tny"), Lenguaje::Tiny);
+        assert_eq!(Lenguaje::from_extension("promedio.py"), Lenguaje::Python);
+        assert_eq!(Lenguaje::from_extension("factorial.rb"), Lenguaje::Ruby);
+        assert_eq!(Lenguaje::from_extension("demo.html"), Lenguaje::Html);
+        assert_eq!(Lenguaje::from_str("indomito"), Lenguaje::C);
+
+        let programas = [
+            ("ejercicio1.indomito", include_str!("../../workspace/ejercicio1.indomito")),
+            ("ejercicio2.indomito", include_str!("../../workspace/ejercicio2.indomito")),
+            ("ejercicio3.indomito", include_str!("../../workspace/ejercicio3.indomito")),
+            ("ejercicio4.indomito", include_str!("../../workspace/ejercicio4.indomito")),
+            ("ejercicio5.indomito", include_str!("../../workspace/ejercicio5.indomito")),
+        ];
+
+        for (nombre, code) in &programas {
+            let lang = Lenguaje::from_extension(nombre);
+            assert_eq!(lang, Lenguaje::C);
+            assert!(!code.contains("cin"), "{} no debe usar cin", nombre);
+            assert!(!code.contains("cout"), "{} no debe usar cout", nombre);
+
+            let lex = lexer::analizar_con_lenguaje(code, lang);
+            assert!(lex.errores.is_empty(), "{} lex errors: {:?}", nombre, lex.errores);
+
+            let mut p = parser::Parser::new(lex.tokens);
+            let parse = p.parse_con_lenguaje(lang);
+            assert!(parse.success, "{} parse errors: {:?}", nombre, parse.errores);
+
+            let sem = semantic::analizar_con_ast_lenguaje(code, parse.tree.as_ref(), lang);
+            assert!(sem.success, "{} semantic errors: {:?}", nombre, sem.errores);
+
+            let sym = symbols::generar_con_ast_lenguaje(code, parse.tree.as_ref(), lang);
+            assert!(sym.success && !sym.simbolos.is_empty(), "{} symbols vacíos", nombre);
+
+            let inter = intermediate::generar_avanzado(code, lang);
+            assert!(inter.success, "{} intermediate falló", nombre);
+            assert!(!inter.tac.is_empty(), "{} TAC vacío", nombre);
+            assert!(!inter.cuadruplos.is_empty(), "{} cuádruplos vacíos", nombre);
+            assert!(!inter.triplos.is_empty(), "{} tríplos vacíos", nombre);
+            assert!(!inter.codigo_p.is_empty(), "{} P-code vacío", nombre);
+
+            let opt = optimizer::optimizar_tac(&inter.tac);
+            assert!(opt.success && !opt.bloques_basicos.is_empty(), "{} opt falló", nombre);
+
+            let tm = codegen_tm::generar_tm(code, lang);
+            assert!(tm.success && tm.codigo_tm.contains("HALT"), "{} TM falló", nombre);
+        }
+
+        // Ejercicio 1 es estrictamente secuencial: 1 bloque básico, sin saltos ni ciclos
+        let inter1 = intermediate::generar_avanzado(programas[0].1, Lenguaje::C);
+        let opt1 = optimizer::optimizar_tac(&inter1.tac);
+        assert_eq!(opt1.bloques_basicos.len(), 1, "Ej1 debe ser estrictamente secuencial");
+        assert!(opt1.ciclos.is_empty(), "Ej1 no debe tener ciclos");
+
+        // Ejercicio 2 y 3 son selectivos: sin ciclos, con ramas if/switch
+        let inter2 = intermediate::generar_avanzado(programas[1].1, Lenguaje::C);
+        let opt2 = optimizer::optimizar_tac(&inter2.tac);
+        assert!(opt2.bloques_basicos.len() >= 3, "Ej2 debe tener ramas selectivas");
+        assert!(opt2.ciclos.is_empty(), "Ej2 no debe tener ciclos");
+        let tm2 = codegen_tm::generar_tm(programas[1].1, Lenguaje::C);
+        assert!(tm2.codigo_tm.contains(".STR 0 \"aprobado=1\""));
+        assert!(tm2.codigo_tm.contains(".STR 1 \"reprobado=0\""));
+
+        let inter3 = intermediate::generar_avanzado(programas[2].1, Lenguaje::C);
+        let opt3 = optimizer::optimizar_tac(&inter3.tac);
+        assert!(opt3.bloques_basicos.len() >= 5, "Ej3 debe tener selectiva múltiple + if");
+        assert!(opt3.ciclos.is_empty(), "Ej3 no debe tener ciclos");
+
+        // Ejercicio 4 y 5 son repetitivos: deben tener al menos 1 y 2 ciclos respectivamente
+        let inter4 = intermediate::generar_avanzado(programas[3].1, Lenguaje::C);
+        let opt4 = optimizer::optimizar_tac(&inter4.tac);
+        assert!(!opt4.ciclos.is_empty(), "Ej4 debe detectar ciclo en CFG");
+
+        let inter5 = intermediate::generar_avanzado(programas[4].1, Lenguaje::C);
+        let opt5 = optimizer::optimizar_tac(&inter5.tac);
+        assert!(opt5.ciclos.len() >= 2, "Ej5 debe detectar ciclos anidados en CFG: {:?}", opt5.ciclos);
+    }
 }
