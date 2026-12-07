@@ -8,17 +8,18 @@ let highlightTimeout = null;
 
 function applySyntaxHighlighting(text) {
     const html = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const kw = 'if|else|end|do|while|switch|case|int|float|main|cin|cout|real|then|until';
-    const regex = new RegExp(`(\\/\\*[\\s\\S]*?\\*\\/|\\/\\/.*)|("[^"]*"|'[^']*')|\\b(${kw})\\b|(&lt;=|&gt;=|!=|==|&lt;|&gt;|&amp;&amp;|&amp;|\\|\\||\\||!)|(\\+\\+|--|\\+|-|\\*|\\/|%|\\^|~)|\\b\\d+(\\.\\d+)?\\b|\\b([a-zA-Z_][a-zA-Z0-9_]*)\\b`, 'g');
+    const kw = 'if|elsif|elif|else|unless|end|do|while|until|for|in|repeat|then|read|write|switch|case|when|break|continue|next|return|def|class|module|require|include|attr_reader|attr_writer|attr_accessor|super|private|protected|public|yield|puts|print|gets|input|range|int|float|bool|char|void|real|main|cin|cout|printf|scanf|true|false|nil|True|False|and|or|not';
+    const regex = new RegExp(`(\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*|#[^\\n]*|\\{[^}\\n]*\\})|("[^"\\n]*"|'[^'\\n]*')|(@@?[a-zA-Z_][a-zA-Z0-9_]*|\\$[a-zA-Z_][a-zA-Z0-9_]*|:[a-zA-Z_][a-zA-Z0-9_]*[?!]?)|\\b(${kw})\\b|(&lt;=&gt;|===|&lt;=|&gt;=|!=|==|&lt;&lt;|&lt;|&gt;|&amp;&amp;|&amp;|\\|\\||\\||!)|(\\+\\+|--|\\*\\*|\\.\\.\\.|\\.\\.|\\+|-|\\*|\\/|%|\\^|~)|\\b\\d+(\\.\\d+)?\\b|\\b([a-zA-Z_][a-zA-Z0-9_]*[?!]?)\\b`, 'g');
 
-    return html.replace(regex, (m, p1, p2, p3, p4, p5, p6, p7) => {
+    return html.replace(regex, (m, p1, p2, p3, p4, p5, p6, p7, p8) => {
         if (p1) return `<span class="syntax-color3">${m}</span>`;
         if (p2) return `<span class="syntax-string">${m}</span>`;
-        if (p3) return `<span class="syntax-color4">${m}</span>`;
-        if (p4) return `<span class="syntax-color6">${m}</span>`;
-        if (p5) return `<span class="syntax-color5">${m}</span>`;
-        if (p6) return `<span class="syntax-color1">${m}</span>`;
-        if (p7) return `<span class="syntax-color2">${m}</span>`;
+        if (p3) return `<span class="syntax-color5">${m}</span>`;
+        if (p4) return `<span class="syntax-color4">${m}</span>`;
+        if (p5) return `<span class="syntax-color6">${m}</span>`;
+        if (p6) return `<span class="syntax-color5">${m}</span>`;
+        if (/^\d/.test(m)) return `<span class="syntax-color1">${m}</span>`;
+        if (p8) return `<span class="syntax-color2">${m}</span>`;
         return m;
     });
 }
@@ -32,6 +33,12 @@ function setFilename(filename) {
 
 function setExtension(filename) {
     window.currentExt = filename.includes('.') ? filename.split('.').pop().toLowerCase() : 'txt';
+    if (typeof LanguageMode !== 'undefined') {
+        LanguageMode.syncFromFilename(filename);
+    }
+    if (typeof resetearUltimoCodigoCompilado === 'function') {
+        resetearUltimoCodigoCompilado();
+    }
     procesarCambiosPesados();
 }
 
@@ -245,7 +252,7 @@ function highlightMatchingBrackets() {
             continue;
         }
 
-        if (char === '/' && next === '/') { inLineComment = true; text += '  '; i++; continue; }
+        if ((char === '/' && next === '/') || char === '#') { inLineComment = true; text += char === '#' ? ' ' : '  '; if (char !== '#') i++; continue; }
         if (char === '/' && next === '*') { inMultiComment = true; text += '  '; i++; continue; }
         if (char === '"' || char === "'") { inString = true; stringChar = char; text += ' '; continue; }
 
@@ -309,7 +316,7 @@ function synchronizeScrollbarOffset() {
 }
 
 function limpiarPaneles() {
-    ['lexico', 'sintactico', 'semantico', 'intermedio', 'simbolos', 'ejecucion'].forEach(id => {
+    ['lexico', 'sintactico', 'semantico', 'intermedio', 'simbolos', 'optimizacion', 'ejecucion'].forEach(id => {
         const p = document.getElementById('panel_' + id);
         if (p) p.textContent = "Esperando...";
     });

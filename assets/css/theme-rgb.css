@@ -106,11 +106,15 @@ body.rgb-theme select,
 body.rgb-theme button {
     animation: border-glow 8s ease-in-out infinite;
     background: var(--bg-primary) !important;
+    color: var(--text-primary);
 }
 
 body.rgb-theme .tab,
 body.rgb-theme .dropbtn,
 body.rgb-theme .menu-btn,
+body.rgb-theme .up-btn,
+body.rgb-theme .go-btn,
+body.rgb-theme .top-select,
 body.rgb-theme .explorer-header,
 body.rgb-theme .explorer-item,
 body.rgb-theme .interactive-log-line,

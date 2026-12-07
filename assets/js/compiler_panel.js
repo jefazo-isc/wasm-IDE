@@ -6,14 +6,25 @@ function getLexicalClass(tipo) {
     if (tipo === 'EOF') return 'badge-default';
     if (tipo.includes('ERR')) return 'badge-error';
     switch (tipo) {
-        case 'RESERVADA': return 'badge-keyword';
-        case 'ID': return 'badge-id';
+        case 'RESERVADA':
+        case 'CONSTANTE': return 'badge-keyword';
+        case 'ID':
+        case 'SIGIL_INSTANCIA':
+        case 'SIGIL_CLASE':
+        case 'SIGIL_GLOBAL':
+        case 'TAG_OPEN':
+        case 'TAG_CLOSE':
+        case 'TAG_SELF': return 'badge-id';
         case 'NUM_REAL':
-        case 'NUM_ENTERO': return 'badge-number';
+        case 'NUM_ENTERO':
+        case 'RANGO': return 'badge-number';
         case 'CADENA':
-        case 'CARACTER': return 'badge-string';
+        case 'CARACTER':
+        case 'SIMBOLO_RUBY':
+        case 'TEXT': return 'badge-string';
         case 'COM_MULTI':
-        case 'COM_SIMPLE': return 'badge-comment';
+        case 'COM_SIMPLE':
+        case 'DOCTYPE': return 'badge-comment';
         case 'OP_RELACIONAL':
         case 'OP_LOGICO':
         case 'OP_ARITMETICO':
@@ -23,10 +34,10 @@ function getLexicalClass(tipo) {
 }
 
 let autoCompileTimer = null;
-let ultimoCodigoCompilado = { sintactico: null, semantico: null, lexico: null, simbolos: null, intermedio: null };
+let ultimoCodigoCompilado = { sintactico: null, semantico: null, lexico: null, simbolos: null, intermedio: null, optimizacion: null, paradigmas: null };
 
 function resetearUltimoCodigoCompilado() {
-    ultimoCodigoCompilado = { sintactico: null, semantico: null, lexico: null, simbolos: null, intermedio: null };
+    ultimoCodigoCompilado = { sintactico: null, semantico: null, lexico: null, simbolos: null, intermedio: null, optimizacion: null, paradigmas: null };
 }
 
 function autoCompilarEnTiempoReal() {
@@ -174,7 +185,8 @@ async function compilarFase(fase, esTiempoReal = false) {
             return;
         }
 
-        const res = await CompilerEngine.compilar(fase, codigoFuente);
+        const inputsTM = (fase === 'ejecucion' && typeof leerEntradasTM === 'function') ? leerEntradasTM() : [];
+        const res = await CompilerEngine.compilar(fase, codigoFuente, null, inputsTM);
 
         if (fase === 'lexico') {
             const data = res;
@@ -414,17 +426,18 @@ async function compilarFase(fase, esTiempoReal = false) {
                 <div class="table-container">
                     <table class="lexical-table">
                         <thead>
-                            <tr><th>Identificador</th><th>Tipo / Contexto</th><th>Apariciones</th><th>Líneas de Aparición</th></tr>
+                            <tr><th>Identificador</th><th>Tipo / Contexto</th><th>Loc</th><th>Apariciones</th><th>Líneas de Aparición</th></tr>
                         </thead>
                         <tbody>
             `;
             if (!data.simbolos || data.simbolos.length === 0) {
-                html += `<tr><td colspan="4" style="text-align: center; font-style: italic; color: var(--text-muted);">No se detectaron símbolos</td></tr>`;
+                html += `<tr><td colspan="5" style="text-align: center; font-style: italic; color: var(--text-muted);">No se detectaron símbolos</td></tr>`;
             } else {
                 data.simbolos.forEach(simbolo => {
                     const safeId = simbolo.identificador.replace(/</g, '&lt;').replace(/>/g, '&gt;');
                     const lineasArr = simbolo.lineas ? simbolo.lineas.split(',').map(l => l.trim()).filter(l => l) : [];
                     const totalApariciones = lineasArr.length;
+                    const locVal = (simbolo.location !== null && simbolo.location !== undefined) ? simbolo.location : '-';
                     // Líneas únicas para el resaltado del gutter
                     const lineasUnicas = [...new Set(lineasArr.map(l => parseInt(l, 10)))];
                     const lineasJSON = JSON.stringify(lineasUnicas);
@@ -438,6 +451,7 @@ async function compilarFase(fase, esTiempoReal = false) {
                             onmouseleave="limpiarResaltadoGutter()">
                             <td><strong>${safeId}</strong></td>
                             <td><span class="badge-tipo badge-id">${simbolo.tipo}</span></td>
+                            <td style="text-align: center; font-family: var(--font-mono);">${locVal}</td>
                             <td style="text-align: center;"><span class="badge-tipo badge-keyword" style="font-size: 11px; padding: 1px 8px;">${totalApariciones}</span></td>
                             <td style="font-family: var(--font-mono);">${lineasClickables}</td>
                         </tr>
@@ -447,8 +461,11 @@ async function compilarFase(fase, esTiempoReal = false) {
             html += `</tbody></table></div>`;
             if (panelActivo) panelActivo.innerHTML = html;
         } else if (fase === 'intermedio') {
-            window.lastIntermedioRaw = res;
-            const lineas = res.split('\n');
+            const report = (typeof res === 'object' && res !== null && res.tac !== undefined) ? res : null;
+            const tacStr = report ? report.tac : String(res || '');
+            window.lastIntermedioRaw = tacStr;
+            window.lastIntermedioReport = report;
+            const lineas = tacStr.split('\n');
             let bloquesHTML = '';
             let bloqueActual = null;
             let totalInstrucciones = 0;
@@ -538,25 +555,162 @@ async function compilarFase(fase, esTiempoReal = false) {
                 bloquesHTML += renderTacBlock(bloqueActual);
             }
 
+            let subTabsHTML = '';
+            let extraPanelsHTML = '';
+            if (report) {
+                const esc = (s) => String(s ?? '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+                const cuadRows = (report.cuadruplos || []).map(c =>
+                    `<tr><td>${c.idx}</td><td><span class="badge-tipo badge-keyword">${esc(c.op)}</span></td><td>${esc(c.arg1)}</td><td>${esc(c.arg2)}</td><td><strong>${esc(c.res)}</strong></td></tr>`
+                ).join('') || '<tr><td colspan="5">Sin cuádruplos</td></tr>';
+                const triRows = (report.triplos || []).map(t =>
+                    `<tr><td>(${t.idx})</td><td><span class="badge-tipo badge-keyword">${esc(t.op)}</span></td><td>${esc(t.arg1)}</td><td>${esc(t.arg2)}</td></tr>`
+                ).join('') || '<tr><td colspan="4">Sin tríplos</td></tr>';
+                const polacaHTML = (report.polaca || []).map((p, i) => `<div class="exec-line"><span class="exec-line-num">${i + 1}</span>${esc(p)}</div>`).join('') || '<div class="exec-line">Sin expresiones</div>';
+                const pcodeHTML = (report.codigo_p || []).map((p, i) => `<div class="exec-line"><span class="exec-line-num">${i}</span>${esc(p)}</div>`).join('') || '<div class="exec-line">Sin código P</div>';
+                const scHTML = (report.corto_circuito || []).map((p, i) => `<div class="exec-line"><span class="exec-line-num">${i + 1}</span>${esc(p)}</div>`).join('') || '<div class="exec-line">Sin sentencias de control con corto circuito</div>';
+                const bpInsts = (report.backpatching && report.backpatching.instrucciones || []).map(p => `<div class="exec-line">${esc(p)}</div>`).join('') || '<div class="exec-line">Sin instrucciones</div>';
+                const bpEvs = (report.backpatching && report.backpatching.eventos || []).map((e, i) => `<div class="exec-line"><span class="exec-line-num">${i + 1}</span>${esc(e)}</div>`).join('') || '<div class="exec-line">Sin parches aplicados</div>';
+
+                subTabsHTML = `
+                    <div class="subtab-bar">
+                        <button class="subtab-btn active" onclick="cambiarSubTabIntermedio('tac', this)">3 Direcciones (TAC)</button>
+                        <button class="subtab-btn" onclick="cambiarSubTabIntermedio('tuplas', this)">Cuádruplos / Tríplos</button>
+                        <button class="subtab-btn" onclick="cambiarSubTabIntermedio('polaca', this)">Polaca</button>
+                        <button class="subtab-btn" onclick="cambiarSubTabIntermedio('pcode', this)">Código P</button>
+                        <button class="subtab-btn" onclick="cambiarSubTabIntermedio('cortocircuito', this)">Corto Circuito</button>
+                        <button class="subtab-btn" onclick="cambiarSubTabIntermedio('backpatch', this)">Backpatching</button>
+                    </div>
+                `;
+                extraPanelsHTML = `
+                    <div id="inter_sub_tuplas" class="inter-sub oculto" style="padding:10px; overflow:auto;">
+                        <h4 style="margin:6px 0;">Cuádruplos (op, arg1, arg2, resultado)</h4>
+                        <table class="lexical-table"><thead><tr><th>#</th><th>Op</th><th>Arg1</th><th>Arg2</th><th>Res</th></tr></thead><tbody>${cuadRows}</tbody></table>
+                        <h4 style="margin:14px 0 6px;">Tríplos (op, arg1, arg2)</h4>
+                        <table class="lexical-table"><thead><tr><th>#</th><th>Op</th><th>Arg1</th><th>Arg2</th></tr></thead><tbody>${triRows}</tbody></table>
+                    </div>
+                    <div id="inter_sub_polaca" class="inter-sub oculto execution-output" style="padding:10px;">${polacaHTML}</div>
+                    <div id="inter_sub_pcode" class="inter-sub oculto execution-output" style="padding:10px;">${pcodeHTML}</div>
+                    <div id="inter_sub_cortocircuito" class="inter-sub oculto execution-output" style="padding:10px;">${scHTML}</div>
+                    <div id="inter_sub_backpatch" class="inter-sub oculto" style="padding:10px; overflow:auto;">
+                        <h4 style="margin:6px 0;">Código con Parches Aplicados</h4>
+                        <div class="execution-output">${bpInsts}</div>
+                        <h4 style="margin:12px 0 6px;">Bitácora de makelist / backpatch</h4>
+                        <div class="execution-output">${bpEvs}</div>
+                    </div>
+                `;
+            }
+
             let html = `
                 <div class="tac-container">
                     <div class="panel-header-sticky" style="display: flex; justify-content: space-between; align-items: center;">
-                        <div style="font-size: 11px; color: var(--text-muted);">Código de 3 direcciones</div>
+                        <div style="font-size: 11px; color: var(--text-muted);">Código Intermedio</div>
                         <div style="display: flex; gap: 5px;">
-                            <button class="btn-reload" onclick="copiarCodigoIntermedio()" title="Copiar código al portapapeles" style="padding: 3px 8px; display:flex; align-items:center; gap:3px;"><i data-lucide="copy" style="width:14px; height:14px;"></i> Copiar</button>
+                            <button class="btn-reload" onclick="copiarCodigoIntermedio()" title="Copiar TAC al portapapeles" style="padding: 3px 8px; display:flex; align-items:center; gap:3px;"><i data-lucide="copy" style="width:14px; height:14px;"></i> Copiar</button>
                             <button class="btn-reload" onclick="compilarFase('intermedio')" title="Refrescar" style="padding: 3px 8px;"><i data-lucide="refresh-cw" style="width:14px; height:14px;"></i></button>
                         </div>
                     </div>
-                    <div class="tac-code-area">
+                    ${subTabsHTML}
+                    <div id="inter_sub_tac" class="inter-sub tac-code-area">
                         ${bloquesHTML || '<div style="color:var(--text-muted); text-align:center; padding: 20px; font-style:italic;">No se generaron instrucciones intermedias.</div>'}
                         <div class="tac-summary-badge">
                             <i data-lucide="check-circle-2" style="width:15px; height:15px;"></i>
                             <span>Generación finalizada (${totalInstrucciones} instrucciones en 3 direcciones)</span>
                         </div>
                     </div>
+                    ${extraPanelsHTML}
                 </div>
             `;
             if (panelActivo) panelActivo.innerHTML = html;
+        } else if (fase === 'optimizacion') {
+            const opt = res && res.opt ? res.opt : null;
+            const tm = res && res.tm ? res.tm : null;
+            window.lastTmCodeRaw = tm ? tm.codigo_tm : '';
+            const esc = (s) => String(s ?? '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            let html = `
+                <div class="panel-header-sticky" style="display:flex; justify-content:space-between; align-items:center;">
+                    <div style="font-size:11px; color:var(--text-muted);">Optimización (Bloques Básicos / Mirilla) & Código Objeto TM</div>
+                    <div style="display:flex; gap:5px;">
+                        <button class="btn-reload" onclick="descargarTmCode()" style="padding:3px 8px; font-size:11px;">⬇ Descargar .tm</button>
+                        <button class="btn-reload" onclick="compilarFase('optimizacion')" style="padding:3px 8px;"><i data-lucide="refresh-cw" style="width:14px; height:14px;"></i></button>
+                    </div>
+                </div>
+                <div style="padding:10px; overflow:auto; height:calc(100% - 42px);">
+            `;
+            if (opt) {
+                html += `<div style="margin-bottom:10px; font-size:12px;">Instrucciones TAC: <b>${opt.instrucciones_antes}</b> → <b>${opt.instrucciones_despues}</b></div>`;
+                if (opt.mejoras && opt.mejoras.length > 0) {
+                    html += `<h4 style="margin:6px 0;">Optimizaciones Aplicadas (Plegado, Fuerza, CSE, Mirilla, Código Muerto)</h4><div class="execution-output">${opt.mejoras.map(m => `<div class="exec-line">⚡ ${esc(m)}</div>`).join('')}</div>`;
+                } else {
+                    html += `<div style="color:var(--text-muted); font-size:12px; margin-bottom:8px;">No se encontraron redundancias adicionales para optimizar en este código.</div>`;
+                }
+                if (opt.ciclos && opt.ciclos.length > 0) {
+                    html += `<h4 style="margin:10px 0 6px;">Ciclos Detectados en Grafo de Flujo (Unidad IV 4.2)</h4><div class="execution-output">${opt.ciclos.map(c => `<div class="exec-line">🔁 ${esc(c)}</div>`).join('')}</div>`;
+                }
+                html += `<h4 style="margin:10px 0 6px;">Bloques Básicos y Grafo de Flujo (CFG)</h4><div class="cfg-grid">`;
+                (opt.bloques_basicos || []).forEach(b => {
+                    const succ = (b.sucesores && b.sucesores.length) ? `→ ${b.sucesores.join(', ')}` : '→ FIN';
+                    html += `<div class="tac-block"><div class="tac-block-header"><span><b>${esc(b.id)}</b></span><span class="cfg-edge-badge">${esc(succ)}</span></div><div class="tac-block-body">${b.instrucciones.map(i => `<div class="tac-inst-row"><span class="tac-inst-content">${esc(i)}</span></div>`).join('')}</div></div>`;
+                });
+                html += `</div>`;
+                if (opt.tac_optimizado) {
+                    html += `<h4 style="margin:12px 0 6px;">TAC Optimizado Reensamblado (Unidad IV 5.3)</h4><div class="execution-output">${esc(opt.tac_optimizado).split('\n').map((l, i) => `<div class="exec-line"><span class="exec-line-num">${i + 1}</span>${l}</div>`).join('')}</div>`;
+                }
+            }
+            if (tm) {
+                html += `<h4 style="margin:14px 0 6px;">Código Objeto Máquina TM (${tm.total_instrucciones} instrucciones)</h4><div class="execution-output">${esc(tm.codigo_tm).split('\n').map(l => `<div class="exec-line">${l}</div>`).join('')}</div>`;
+            }
+            html += `</div>`;
+            if (panelActivo) panelActivo.innerHTML = html;
+        } else if (fase === 'paradigmas') {
+            if (panelActivo) {
+                panelActivo.innerHTML = `
+                    <div class="panel-header-sticky"><div style="font-size:11px; color:var(--text-muted);">Unidad V: Lenguajes de Programación & Plan de Estudios (Unidades I–V)</div></div>
+                    <div style="padding:12px; overflow:auto; height:calc(100% - 42px); font-size:13px; line-height:1.5;">
+                        <h4 style="margin:0 0 8px;">Lenguajes, Paradigmas y Máquinas Virtuales</h4>
+                        <table class="lexical-table" style="margin-bottom:14px;">
+                            <thead><tr><th>Paradigma</th><th>Ejemplo en este IDE</th><th>Estrategia de Compilación / Ejecución</th></tr></thead>
+                            <tbody>
+                                <tr><td><strong>Orientado a Objetos Puro / Dinámico</strong></td><td><b>Ruby</b> (<code>.rb</code>)</td><td>En producción: Lexer/Ripper → AST/Prism → Bytecode YARV + YJIT. En este IDE: sigils (<code>@</code>,<code>@@</code>,<code>$</code>), tipado fuerte, <code>&lt;=&gt;</code>, bloques → TAC / TM.</td></tr>
+                                <tr><td><strong>Estructurado / Imperativo</strong></td><td><b>C / TINY</b> (<code>.c</code>, <code>.tny</code>)</td><td>AST → TAC → Código Objeto <code>.tm</code> → Máquina Virtual TM (registros R0..R7).</td></tr>
+                                <tr><td><strong>Multiparadigma / Dinámico</strong></td><td><b>Python</b> (<code>.py</code>)</td><td>Indentación (INDENT/DEDENT), inferencia dinámica de tipos → TAC / VM.</td></tr>
+                                <tr><td><strong>Declarativo / Marcado</strong></td><td><b>HTML</b> (<code>.html</code>)</td><td>Análisis léxico de etiquetas → Árbol DOM → Renderizado en motor del navegador.</td></tr>
+                                <tr><td><strong>Orientado a Objetos Clásico</strong></td><td>Java / C++ / C#</td><td>Tablas de métodos virtuales (vtable), herencia, objetos en Heap + GC.</td></tr>
+                                <tr><td><strong>Funcional</strong></td><td>Haskell / Lisp / Erlang</td><td>Funciones puras, inmutabilidad, recursión de cola y evaluación perezosa.</td></tr>
+                                <tr><td><strong>Máquinas Virtuales</strong></td><td>YARV / TM / Código P / JVM</td><td>Independencia de arquitectura mediante bytecode o código intermedio portable.</td></tr>
+                            </tbody>
+                        </table>
+                        <h4 style="margin:6px 0 8px;">Cobertura del Plan de Estudios — Compiladores II (Unidades I–V)</h4>
+                        <table class="lexical-table">
+                            <thead><tr><th>Unidad</th><th>Tema del Programa</th><th>Implementación Verificable en el IDE</th></tr></thead>
+                            <tbody>
+                                <tr><td><b>Unidad I</b></td><td>Análisis Semántico</td><td>AST anotado con atributos sintetizados (<code>[tipo, valor]</code>), chequeo/conversión de tipos, tipado fuerte Ruby, ámbito y Tabla de Símbolos con <code>loc</code>.</td></tr>
+                                <tr><td><b>Unidad II</b></td><td>Código Intermedio</td><td>TAC (3 direcciones), Cuádruplos, Tríplos, Notación Polaca, Código P, Corto Circuito y <em>Backpatching</em> (<code>makelist</code>/<code>backpatch</code>).</td></tr>
+                                <tr><td><b>Unidad III</b></td><td>Ambientes de Ejecución</td><td>Memoria estática (<code>dMem</code>), Pila de Registros de Activación (<code>factorial(4)</code>), Montículo (Heap) y Recolección de Basura <em>Mark &amp; Sweep</em>.</td></tr>
+                                <tr><td><b>Unidad IV</b></td><td>Generación y Optimización</td><td>Bloques Básicos, CFG, Detección de Ciclos, Plegado de constantes, CSE, Fuerza, Mirilla, Código Muerto, Reensamblado y Código Objeto <code>.tm</code>.</td></tr>
+                                <tr><td><b>Unidad V</b></td><td>Lenguajes de Programación</td><td>Compilación multiparadigma real en WebAssembly (C, TINY, Python, Ruby, HTML) y ejecución en Máquina Virtual TM.</td></tr>
+                            </tbody>
+                        </table>
+                    </div>
+                `;
+            }
+        } else if (fase === 'ejecucion' && panelActivo) {
+            if (res && res.mode === 'html') {
+                panelActivo.innerHTML = `
+                    <div class="panel-header-sticky" style="display:flex; justify-content:space-between; align-items:center;">
+                        <div style="font-size:11px; color:var(--text-muted);">Vista Previa HTML en Vivo</div>
+                        <button class="btn-reload" onclick="compilarFase('ejecucion')" style="padding:3px 8px;"><i data-lucide="refresh-cw" style="width:14px; height:14px;"></i></button>
+                    </div>
+                    <iframe id="html_preview_frame" sandbox="allow-scripts" style="width:100%; height:calc(100% - 42px); border:none; background:#fff;"></iframe>
+                `;
+                const frame = document.getElementById('html_preview_frame');
+                if (frame) frame.srcdoc = res.html;
+            } else if (res && res.mode === 'tm') {
+                window.lastTmRun = res;
+                renderizarPanelEjecucionTM(panelActivo, res);
+            } else {
+                const txt = typeof res === 'string' ? res : JSON.stringify(res, null, 2);
+                panelActivo.innerHTML = `<div class="execution-output">${txt}</div>`;
+            }
         } else if (panelActivo) {
             const lineas = res.split('\n');
             let html = `
@@ -578,12 +732,6 @@ async function compilarFase(fase, esTiempoReal = false) {
             });
             html += '</div>';
             panelActivo.innerHTML = html;
-        }
-
-        if (fase === 'ejecucion') {
-            if (typeof playNotificationSound === 'function') {
-                playNotificationSound();
-            }
         }
 
         setTimeout(() => { if (window.lucide) lucide.createIcons(); }, 10);
@@ -715,6 +863,260 @@ function showBottomPanel(e, id) {
     else if (id === 'err_sem') compilarFase('semantico');
 }
 
+function cambiarSubTabIntermedio(tab, btn) {
+    document.querySelectorAll('#panel_intermedio .inter-sub').forEach(el => el.classList.add('oculto'));
+    const target = document.getElementById('inter_sub_' + tab);
+    if (target) target.classList.remove('oculto');
+    if (btn && btn.parentElement) {
+        btn.parentElement.querySelectorAll('.subtab-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+    }
+}
+
+function leerEntradasTM() {
+    const el = document.getElementById('tm_inputs_field');
+    if (!el) return [5];
+    if (!el.value.trim()) return [];
+    return el.value.split(/[,\s]+/).map(x => parseInt(x, 10)).filter(n => !Number.isNaN(n));
+}
+
+function descargarTmCode() {
+    if (!window.lastTmCodeRaw) return;
+    const blob = new Blob([window.lastTmCodeRaw], { type: 'text/plain' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'programa.tm';
+    a.click();
+}
+
+function renderizarPanelEjecucionTM(panelActivo, res) {
+    const st = res.state;
+    const esc = (s) => String(s ?? '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const prevInputVal = document.getElementById('tm_inputs_field') ? document.getElementById('tm_inputs_field').value : '5';
+    let regsHTML = '';
+    let memHTML = '';
+    if (st) {
+        const regNames = ['AC (R0)', 'AC1 (R1)', 'R2', 'R3', 'R4', 'GP (R5)', 'MP (R6)', 'PC (R7)'];
+        regsHTML = `<div class="tm-regs-grid">` +
+            st.reg.map((v, i) => `<div class="tm-reg-card ${i === 7 ? 'pc-reg' : ''}"><span class="tm-reg-name">${regNames[i]}</span><span class="tm-reg-val">${v}</span></div>`).join('') +
+            `</div>`;
+        const vars = st.mapaMemoria || [];
+        memHTML = `<table class="lexical-table"><thead><tr><th>Loc (dMem)</th><th>Variable</th><th>Valor</th></tr></thead><tbody>` +
+            (vars.length > 0
+                ? vars.map(m => `<tr><td>${m.location}</td><td><strong>${esc(m.variable)}</strong></td><td style="font-family:var(--font-mono);">${st.dMem[m.location]}</td></tr>`).join('')
+                : `<tr><td colspan="3" style="text-align:center; color:var(--text-muted);">Sin variables estáticas</td></tr>`) +
+            `</tbody></table>`;
+    }
+
+    const heapHTML = (typeof RuntimeEnvSimulator !== 'undefined')
+        ? `<div class="heap-blocks-grid">` + RuntimeEnvSimulator.heapBlocks.map(b => `<span class="heap-block-card ${b.reachable ? '' : 'garbage'}">${esc(b.id)}: ${esc(b.label)} (${b.size}B)</span>`).join('') + `</div>`
+        : '';
+
+    const langBadge = typeof LanguageMode !== 'undefined' ? LanguageMode.getMode().toUpperCase() : 'C';
+    const summaryHTML = st ? `
+        <div class="review-summary-bar">
+            <span class="review-pill">Modo: ${esc(langBadge)}</span>
+            <span class="review-pill ${st.error ? 'err' : 'ok'}">${st.error ? '✕ Error en VM' : '✓ Ejecución Correcta'}</span>
+            <span class="review-pill">Ciclos: ${st.steps}</span>
+            <span class="review-pill">Salidas: [${st.outputs.join(', ')}]</span>
+        </div>
+    ` : '';
+
+    panelActivo.innerHTML = `
+        <div class="panel-header-sticky" style="display:flex; justify-content:space-between; align-items:center;">
+            <div style="font-size:11px; color:var(--text-muted);">Máquina Virtual TM & Ambiente de Ejecución</div>
+            <div style="display:flex; gap:5px;">
+                <button class="btn-reload" onclick="iniciarPasoAPasoTM()" style="padding:3px 8px; font-size:11px;">⏭ Iniciar Paso</button>
+                <button class="btn-reload" onclick="avanzarPasoTM()" style="padding:3px 8px; font-size:11px;">▶ Paso</button>
+                <button class="btn-reload" onclick="compilarFase('ejecucion')" style="padding:3px 8px; font-size:11px;">▶ Ejecutar Todo</button>
+            </div>
+        </div>
+        <div style="padding:10px; overflow:auto; height:calc(100% - 42px);">
+            ${summaryHTML}
+            <div class="tm-input-bar">
+                <label for="tm_inputs_field"><strong>Entradas (IN / read / scanf / input):</strong></label>
+                <input id="tm_inputs_field" type="text" value="${esc(prevInputVal)}" placeholder="Ej: 5 o 10, 10">
+            </div>
+            <div class="execution-output" style="margin-bottom:10px;">${esc(res.output).split('\n').map((l, i) => `<div class="exec-line"><span class="exec-line-num">${i + 1}</span>${l}</div>`).join('')}</div>
+            <h4 style="margin:6px 0;">Registros TM (R0..R7)</h4>
+            ${regsHTML}
+            <h4 style="margin:8px 0 4px;">Memoria Estática (dMem)</h4>
+            ${memHTML}
+            <div style="border-top:1px solid var(--border-color); padding-top:10px; margin-top:12px;">
+                <h4 style="margin:4px 0;">Pila de Activación & Montículo (Unidad III)</h4>
+                <div style="display:flex; gap:6px; margin-bottom:8px; flex-wrap:wrap;">
+                    <button class="subtab-btn" onclick="simularPilaUnidad3()">Simular Pila factorial(4)</button>
+                    <button class="subtab-btn" onclick="agregarObjetoHeapUnidad3(true)">+ Objeto Vivo</button>
+                    <button class="subtab-btn" onclick="agregarObjetoHeapUnidad3(false)">+ Objeto Huérfano</button>
+                    <button class="subtab-btn" onclick="ejecutarGCUnidad3()">Ejecutar GC (Mark & Sweep)</button>
+                    <button class="subtab-btn" onclick="reiniciarHeapUnidad3()">Reiniciar Heap</button>
+                </div>
+                <div id="unidad3_heap_view">${heapHTML}</div>
+                <div id="unidad3_sim_log"></div>
+            </div>
+        </div>
+    `;
+}
+
+async function iniciarPasoAPasoTM() {
+    if (typeof CompilerEngine !== 'undefined' && typeof CompilerEngine.ensureWasm === 'function') {
+        await CompilerEngine.ensureWasm();
+    }
+    const editorEl = document.getElementById('editor');
+    const code = editorEl ? editorEl.value : '';
+    const tm = CompilerEngine.generarTM(code);
+    if (!tm || !tm.success) {
+        if (typeof mostrarNotificacion === 'function') {
+            mostrarNotificacion((tm && tm.codigo_tm) || 'No se pudo generar código TM para este archivo.', true);
+        }
+        return;
+    }
+    TinyMachineVM.init(tm.codigo_tm, tm.mapa_memoria || [], leerEntradasTM());
+    const panel = document.getElementById('panel_ejecucion');
+    if (panel) {
+        renderizarPanelEjecucionTM(panel, { mode: 'tm', output: `Modo paso a paso iniciado. PC=${TinyMachineVM.state.reg[7]}`, state: TinyMachineVM.state });
+    }
+}
+
+async function avanzarPasoTM() {
+    if (!TinyMachineVM.state) {
+        await iniciarPasoAPasoTM();
+        return;
+    }
+    const st = TinyMachineVM.step();
+    const pc = st.reg[7];
+    const nextInst = st.iMem[pc] ? st.iMem[pc].raw : 'FIN';
+    const out = `Ciclo #${st.steps} | Siguiente PC=${pc}: ${nextInst}\nSalidas: [${st.outputs.join(', ')}]${st.error ? '\n' + st.error : ''}`;
+    const panel = document.getElementById('panel_ejecucion');
+    if (panel) {
+        renderizarPanelEjecucionTM(panel, { mode: 'tm', output: out, state: st });
+    }
+}
+
+function simularPilaUnidad3() {
+    if (typeof RuntimeEnvSimulator === 'undefined') return;
+    const steps = RuntimeEnvSimulator.simularRecursionFactorial(4);
+    const el = document.getElementById('unidad3_sim_log');
+    if (!el) return;
+    const framesHTML = steps.map((s, i) => `
+        <div class="stack-frame-card">
+            <div><strong>Paso ${i + 1}:</strong> ${s.accion}</div>
+            <div class="stack-frame-meta">Pila: ${s.frames.map(f => `[${f.nombre} | ctrl:${f.enlaceControl} | acc:${f.enlaceAcceso} | ret:${f.dirRetorno} | ${f.local}]`).join(' ▸ ')}</div>
+        </div>
+    `).join('');
+    el.innerHTML = `<div class="stack-frames-list">${framesHTML}</div>`;
+}
+
+function renderizarHeapUnidad3() {
+    if (typeof RuntimeEnvSimulator === 'undefined') return;
+    const hv = document.getElementById('unidad3_heap_view');
+    if (hv) {
+        hv.innerHTML = `<div class="heap-blocks-grid">` + RuntimeEnvSimulator.heapBlocks.map(b => `<span class="heap-block-card ${b.reachable ? '' : 'garbage'}">${b.id}: ${b.label} (${b.size}B)</span>`).join('') + `</div>`;
+    }
+}
+
+function agregarObjetoHeapUnidad3(reachable) {
+    if (typeof RuntimeEnvSimulator === 'undefined') return;
+    const label = reachable ? `ObjVivo_${RuntimeEnvSimulator.nextObjId}` : `Basura_${RuntimeEnvSimulator.nextObjId}`;
+    RuntimeEnvSimulator.asignarObjeto(label, reachable ? 48 : 32, reachable);
+    renderizarHeapUnidad3();
+}
+
+function reiniciarHeapUnidad3() {
+    if (typeof RuntimeEnvSimulator === 'undefined') return;
+    RuntimeEnvSimulator.resetHeap();
+    renderizarHeapUnidad3();
+    const el = document.getElementById('unidad3_sim_log');
+    if (el) el.innerHTML = '';
+}
+
+function ejecutarGCUnidad3() {
+    if (typeof RuntimeEnvSimulator === 'undefined') return;
+    const { blocks, log } = RuntimeEnvSimulator.ejecutarMarkAndSweep();
+    const hv = document.getElementById('unidad3_heap_view');
+    if (hv) {
+        hv.innerHTML = `<div class="heap-blocks-grid">` + blocks.map(b => `<span class="heap-block-card ${b.reachable ? '' : 'garbage'}">${b.id}: ${b.label} (${b.size}B)</span>`).join('') + `</div>`;
+    }
+    const el = document.getElementById('unidad3_sim_log');
+    if (el) {
+        el.innerHTML = `<div class="execution-output">` + log.map((l, i) => `<div class="exec-line"><span class="exec-line-num">${i + 1}</span>${l}</div>`).join('') + `</div>`;
+    }
+}
+
+async function revisarTodoParaMaestra() {
+    const fases = ['lexico', 'sintactico', 'semantico', 'simbolos', 'intermedio', 'optimizacion'];
+    const editorEl = document.getElementById('editor');
+    const codigo = editorEl ? editorEl.value : '';
+    const lang = typeof LanguageMode !== 'undefined' ? LanguageMode.getMode() : 'c';
+
+    document.querySelectorAll('.right-panels .tab').forEach(t => {
+        t.classList.remove('tab-status-ok', 'tab-status-err');
+    });
+
+    for (const fase of fases) {
+        const res = await CompilerEngine.compilar(fase, codigo);
+        const tab = document.querySelector(`.right-panels .tab[onclick*="${fase}"]`);
+        if (!tab) continue;
+        let ok = true;
+        if (fase === 'lexico' || fase === 'sintactico' || fase === 'semantico') {
+            ok = Boolean(res && res.success && (!res.errores || res.errores.length === 0));
+        } else if (fase === 'intermedio') {
+            ok = Boolean(res && (res.success === undefined || res.success));
+        } else if (fase === 'optimizacion') {
+            ok = lang === 'html' ? true : Boolean(res && res.opt && res.opt.success);
+        }
+        tab.classList.add(ok ? 'tab-status-ok' : 'tab-status-err');
+    }
+    await compilarFase('lexico', true);
+    await compilarFase('sintactico', true);
+    await compilarFase('semantico', true);
+    await compilarFase('ejecucion');
+}
+
+function cambiarModoLenguaje(modo) {
+    if (typeof LanguageMode !== 'undefined') LanguageMode.setMode(modo, true);
+    resetearUltimoCodigoCompilado();
+    const tabActiva = document.querySelector('.right-panels .tab.active');
+    if (tabActiva) {
+        const m = (tabActiva.getAttribute('onclick') || '').match(/showRightPanel\(event,\s*['"]([^'"]+)['"]\)/);
+        if (m && m[1]) compilarFase(m[1]);
+    }
+}
+
+function cargarEjemploRapido(nombre) {
+    if (!nombre) return;
+    const ejemplos = {
+        'factorial.rb': `# Factorial en Ruby (Unidades I-V)\nx = gets.to_i\nfact = 1\nwhile x > 0\n  fact = fact * x\n  x -= 1\nend\nputs fact\n`,
+        'sintaxis_y_bloques.rb': `# Sintaxis Ruby: sigils, <=>, unless, rangos y bloques\nPI = 3\n@nivel = 5 <=> 8\n@@estado = 8 <=> 8\n$mayor = 9 <=> 2\nputs @nivel\nputs @@estado\nputs $mayor\nunless @nivel > 0\n  (1..4).each { |n| puts n * n }\nend\n`,
+        'error_tipado_fuerte.rb': `# Prueba de Tipado Fuerte y NameError en Ruby\nnombre = "Ruby"\nnumero = 5\nmezcla = nombre + numero\nputs no_definida\n`,
+        'factorial.tny': `{ Sample program in TINY language - computes factorial }\nread x;\nif 0 < x then\n  fact := 1;\n  repeat\n    fact := fact * x;\n    x := x - 1\n  until x = 0;\n  write fact\nend`,
+        'compiladores2.tny': `{ Programa didactico de Compiladores II }\nread expo;\nread examen;\ncalif := (expo * 3) + (examen * 7);\nif 69 < calif then\n  felicidad := 1;\n  dias := 0;\n  repeat\n    felicidad := felicidad * 2;\n    dias := dias + 1\n  until dias = 3;\n  write felicidad\nelse\n  repasos := 10 - expo;\n  write repasos\nend`,
+        'rubrica_valido.tny': `{ PROGRAMA VALIDO QUE DEMUESTRA TODAS LAS REGLAS DE LA RUBRICA }\nread total;\npasos := 0;\nif 0 < total then\n  total := total + total;\n  repeat\n    pasos := pasos + 1\n  until pasos = 3\nend;\nwrite total`,
+        'rubrica_errores.tny': `{ PRUEBA DE LOS 5 ERRORES SEMANTICOS DE LA RUBRICA }\nread x;\nx := 1 < 2;\nif 100 then\n  x := 1\nend;\nwrite 5 = 5;\nx := 10 + (1 < 2);\nrepeat\n  x := x + 1\nuntil 0`,
+        'ejemplo.c': `#include <stdio.h>\nint main() {\n    int x, fact;\n    scanf("%d", &x);\n    fact = 1;\n    while (x > 0) {\n        fact = fact * x;\n        x = x - 1;\n    }\n    printf("%d", fact);\n    return 0;\n}`,
+        'ejemplo.py': `x = int(input())\nfact = 1\nwhile x > 0:\n    fact = fact * x\n    x = x - 1\nprint(fact)\n`,
+        'ejemplo.html': `<!DOCTYPE html>\n<html>\n<body>\n  <h1>IDE Indomito</h1>\n  <p>Vista previa HTML en vivo</p>\n</body>\n</html>`
+    };
+    const codigo = ejemplos[nombre];
+    if (!codigo) return;
+    const ruta = '/' + nombre;
+    if (typeof VirtualFS !== 'undefined') {
+        VirtualFS.guardarArchivo(ruta, codigo);
+    }
+    if (typeof TabManager !== 'undefined') {
+        TabManager.open(ruta, nombre, codigo);
+    } else {
+        const editor = document.getElementById('editor');
+        if (editor) {
+            editor.value = codigo;
+            if (typeof setFilename === 'function') setFilename(ruta);
+            if (typeof handleInput === 'function') handleInput();
+        }
+    }
+    if (typeof cargarExplorador === 'function') cargarExplorador('/');
+    compilarFase('lexico');
+}
+
 // Exposición global
 window.compilarFase = compilarFase;
 window.autoCompilarEnTiempoReal = autoCompilarEnTiempoReal;
@@ -727,3 +1129,15 @@ window.exportarSintactico = exportarSintactico;
 window.exportarSemantico = exportarSemantico;
 window.copiarCodigoIntermedio = copiarCodigoIntermedio;
 window.getLexicalClass = getLexicalClass;
+window.cambiarSubTabIntermedio = cambiarSubTabIntermedio;
+window.descargarTmCode = descargarTmCode;
+window.iniciarPasoAPasoTM = iniciarPasoAPasoTM;
+window.avanzarPasoTM = avanzarPasoTM;
+window.simularPilaUnidad3 = simularPilaUnidad3;
+window.agregarObjetoHeapUnidad3 = agregarObjetoHeapUnidad3;
+window.reiniciarHeapUnidad3 = reiniciarHeapUnidad3;
+window.ejecutarGCUnidad3 = ejecutarGCUnidad3;
+window.cambiarModoLenguaje = cambiarModoLenguaje;
+window.cargarEjemploRapido = cargarEjemploRapido;
+window.revisarTodoParaMaestra = revisarTodoParaMaestra;
+window.leerEntradasTM = leerEntradasTM;

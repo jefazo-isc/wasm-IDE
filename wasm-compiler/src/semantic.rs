@@ -1,6 +1,7 @@
 use serde::{Serialize, Deserialize};
 use std::collections::HashMap;
 use crate::parser::AstNode;
+use crate::lang::Lenguaje;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct SemanticError {
@@ -1075,5 +1076,1114 @@ pub fn analizar_con_ast(_codigo: &str, ast_root: Option<&AstNode>) -> SemanticRe
         errores: analizador.errores,
         annotated_tree: annotated_tree.clone(),
         tree: annotated_tree,
+    }
+}
+
+pub fn analizar_con_ast_lenguaje(
+    codigo: &str,
+    ast_root: Option<&AstNode>,
+    lang: Lenguaje,
+) -> SemanticResult {
+    match lang {
+        Lenguaje::C => analizar_con_ast(codigo, ast_root),
+        Lenguaje::Tiny => analizar_tiny(ast_root),
+        Lenguaje::Python => analizar_python(ast_root),
+        Lenguaje::Ruby => analizar_ruby(ast_root),
+        Lenguaje::Html => analizar_html(ast_root),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum TipoTiny {
+    Integer,
+    Boolean,
+    Void,
+    Error,
+}
+
+impl TipoTiny {
+    fn as_str(&self) -> &'static str {
+        match self {
+            TipoTiny::Integer => "Integer",
+            TipoTiny::Boolean => "Boolean",
+            TipoTiny::Void => "Void",
+            TipoTiny::Error => "Error",
+        }
+    }
+}
+
+fn analizar_tiny(ast_root: Option<&AstNode>) -> SemanticResult {
+    let mut errores: Vec<SemanticError> = Vec::new();
+    let mut output = String::from("--- ANÁLISIS SEMÁNTICO (TINY - Reglas de Louden) ---\n\n");
+    let mut tabla: HashMap<String, usize> = HashMap::new();
+    let mut next_loc = 0usize;
+
+    fn registrar_id(tabla: &mut HashMap<String, usize>, next_loc: &mut usize, id: &str) -> usize {
+        if let Some(&loc) = tabla.get(id) {
+            loc
+        } else {
+            let l = *next_loc;
+            *next_loc += 1;
+            tabla.insert(id.to_string(), l);
+            l
+        }
+    }
+
+    fn visitar(
+        nodo: &AstNode,
+        tabla: &mut HashMap<String, usize>,
+        next_loc: &mut usize,
+        errores: &mut Vec<SemanticError>,
+    ) -> (AstNode, TipoTiny) {
+        let name = &nodo.name;
+        let linea = nodo.linea;
+
+        if name.starts_with("Número:") {
+            return (
+                AstNode {
+                    name: formatear_etiqueta(name, Some("Integer"), None),
+                    linea,
+                    children: None,
+                },
+                TipoTiny::Integer,
+            );
+        }
+
+        if name.starts_with("Identificador:") {
+            let id = name.replacen("Identificador:", "", 1).trim().to_string();
+            let loc = registrar_id(tabla, next_loc, &id);
+            return (
+                AstNode {
+                    name: format!("{}  [tipo: Integer, loc: {}]", name, loc),
+                    linea,
+                    children: None,
+                },
+                TipoTiny::Integer,
+            );
+        }
+
+        if name.starts_with("Agrupación") {
+            let mut ch = Vec::new();
+            let mut t = TipoTiny::Integer;
+            if let Some(children) = &nodo.children {
+                if let Some(first) = children.first() {
+                    let (an, tp) = visitar(first, tabla, next_loc, errores);
+                    ch.push(an);
+                    t = tp;
+                }
+            }
+            return (
+                AstNode {
+                    name: formatear_etiqueta(name, Some(t.as_str()), None),
+                    linea,
+                    children: Some(ch),
+                },
+                t,
+            );
+        }
+
+        if name.starts_with("Operación Relacional:") || name.starts_with("Operación Aditiva:") || name.starts_with("Operación Multiplicativa:") {
+            let es_rel = name.starts_with("Operación Relacional:");
+            let mut ch_out = Vec::new();
+            let mut t_izq = TipoTiny::Integer;
+            let mut t_der = TipoTiny::Integer;
+
+            if let Some(children) = &nodo.children {
+                for c in children {
+                    if c.name == "Izq" || c.name == "Der" {
+                        let mut sub_out = Vec::new();
+                        if let Some(gc) = &c.children {
+                            if let Some(sub) = gc.first() {
+                                let (an, tp) = visitar(sub, tabla, next_loc, errores);
+                                if c.name == "Izq" { t_izq = tp; } else { t_der = tp; }
+                                sub_out.push(an);
+                            }
+                        }
+                        ch_out.push(AstNode { name: c.name.clone(), linea: c.linea, children: Some(sub_out) });
+                    }
+                }
+            }
+
+            let res_tipo = if t_izq != TipoTiny::Integer || t_der != TipoTiny::Integer {
+                if t_izq != TipoTiny::Error && t_der != TipoTiny::Error {
+                    errores.push(SemanticError {
+                        linea,
+                        var: name.clone(),
+                        msg: format!("Operador '{}' aplicado a no-entero ({} y {})", name, t_izq.as_str(), t_der.as_str()),
+                    });
+                }
+                TipoTiny::Error
+            } else if es_rel {
+                TipoTiny::Boolean
+            } else {
+                TipoTiny::Integer
+            };
+
+            return (
+                AstNode {
+                    name: formatear_etiqueta(name, Some(res_tipo.as_str()), None),
+                    linea,
+                    children: Some(ch_out),
+                },
+                res_tipo,
+            );
+        }
+
+        if name.starts_with("Asignación:") {
+            let id = name.replacen("Asignación:", "", 1).trim().to_string();
+            let loc = registrar_id(tabla, next_loc, &id);
+            let mut ch_out = Vec::new();
+            let mut t_val = TipoTiny::Integer;
+            if let Some(children) = &nodo.children {
+                if let Some(expr) = children.first() {
+                    let (an, tp) = visitar(expr, tabla, next_loc, errores);
+                    t_val = tp;
+                    ch_out.push(an);
+                }
+            }
+            if t_val != TipoTiny::Integer && t_val != TipoTiny::Error {
+                errores.push(SemanticError {
+                    linea,
+                    var: id.clone(),
+                    msg: format!("Asignación de valor no entero ({}) a variable '{}'", t_val.as_str(), id),
+                });
+            }
+            return (
+                AstNode {
+                    name: format!("{}  [tipo: Integer, loc: {}]", name, loc),
+                    linea,
+                    children: Some(ch_out),
+                },
+                TipoTiny::Void,
+            );
+        }
+
+        if name == "Entrada (cin)" {
+            let mut ch_out = Vec::new();
+            if let Some(children) = &nodo.children {
+                for c in children {
+                    if c.name.starts_with("Destino:") {
+                        let id = c.name.replacen("Destino:", "", 1).trim().to_string();
+                        let loc = registrar_id(tabla, next_loc, &id);
+                        ch_out.push(AstNode {
+                            name: format!("{}  [tipo: Integer, loc: {}]", c.name, loc),
+                            linea: c.linea,
+                            children: None,
+                        });
+                    }
+                }
+            }
+            return (
+                AstNode { name: "Leer (read)".to_string(), linea, children: Some(ch_out) },
+                TipoTiny::Void,
+            );
+        }
+
+        if name == "Salida (cout)" {
+            let mut ch_out = Vec::new();
+            if let Some(children) = &nodo.children {
+                if let Some(expr) = children.first() {
+                    let (an, tp) = visitar(expr, tabla, next_loc, errores);
+                    if tp != TipoTiny::Integer && tp != TipoTiny::Error {
+                        errores.push(SemanticError {
+                            linea,
+                            var: "write".to_string(),
+                            msg: format!("'write' requiere una expresión Integer, se recibió {}", tp.as_str()),
+                        });
+                    }
+                    ch_out.push(an);
+                }
+            }
+            return (
+                AstNode { name: "Escribir (write)".to_string(), linea, children: Some(ch_out) },
+                TipoTiny::Void,
+            );
+        }
+
+        if name == "Sentencia IF" || name == "Bucle DO-UNTIL" {
+            let mut ch_out = Vec::new();
+            if let Some(children) = &nodo.children {
+                for c in children {
+                    if c.name == "Condición" {
+                        let mut cond_out = Vec::new();
+                        if let Some(gc) = &c.children {
+                            if let Some(cond_exp) = gc.first() {
+                                let (an, tp) = visitar(cond_exp, tabla, next_loc, errores);
+                                if tp != TipoTiny::Boolean && tp != TipoTiny::Error {
+                                    errores.push(SemanticError {
+                                        linea: c.linea,
+                                        var: name.clone(),
+                                        msg: format!("La condición de '{}' requiere tipo Boolean, se recibió {}", name, tp.as_str()),
+                                    });
+                                }
+                                cond_out.push(an);
+                            }
+                        }
+                        ch_out.push(AstNode { name: c.name.clone(), linea: c.linea, children: Some(cond_out) });
+                    } else {
+                        let (an, _) = visitar(c, tabla, next_loc, errores);
+                        ch_out.push(an);
+                    }
+                }
+            }
+            return (
+                AstNode { name: name.clone(), linea, children: Some(ch_out) },
+                TipoTiny::Void,
+            );
+        }
+
+        let mut ch_out = Vec::new();
+        if let Some(children) = &nodo.children {
+            for c in children {
+                let (an, _) = visitar(c, tabla, next_loc, errores);
+                ch_out.push(an);
+            }
+        }
+        (
+            AstNode {
+                name: name.clone(),
+                linea,
+                children: if ch_out.is_empty() { None } else { Some(ch_out) },
+            },
+            TipoTiny::Void,
+        )
+    }
+
+    let annotated = ast_root.map(|ast| visitar(ast, &mut tabla, &mut next_loc, &mut errores).0);
+    if errores.is_empty() {
+        output.push_str(&format!("Verificación semántica TINY exitosa. {} variable(s) registradas con location 0..{}.\n", tabla.len(), tabla.len().saturating_sub(1)));
+    } else {
+        for e in &errores {
+            output.push_str(&format!("Error semántico [Línea {}]: {}\n", e.linea, e.msg));
+        }
+    }
+
+    SemanticResult {
+        success: errores.is_empty(),
+        output,
+        errores,
+        annotated_tree: annotated.clone(),
+        tree: annotated,
+    }
+}
+
+fn analizar_python(ast_root: Option<&AstNode>) -> SemanticResult {
+    let mut errores: Vec<SemanticError> = Vec::new();
+    let mut tabla: HashMap<String, String> = HashMap::new();
+    let mut output = String::from("--- ANÁLISIS SEMÁNTICO (Python - Inferencia Dinámica) ---\n\n");
+
+    fn inferir_py(
+        nodo: &AstNode,
+        tabla: &mut HashMap<String, String>,
+        errores: &mut Vec<SemanticError>,
+    ) -> (AstNode, String) {
+        let name = &nodo.name;
+        let linea = nodo.linea;
+
+        if name.starts_with("Número:") {
+            let v = name.replacen("Número:", "", 1);
+            let t = if v.contains('.') { "float" } else { "int" };
+            return (AstNode { name: formatear_etiqueta(name, Some(t), None), linea, children: None }, t.to_string());
+        }
+        if name.starts_with("Booleano:") {
+            return (AstNode { name: formatear_etiqueta(name, Some("bool"), None), linea, children: None }, "bool".to_string());
+        }
+        if name.starts_with("Cadena:") {
+            return (AstNode { name: formatear_etiqueta(name, Some("str"), None), linea, children: None }, "str".to_string());
+        }
+        if name.starts_with("Identificador:") {
+            let id = name.replacen("Identificador:", "", 1).trim().to_string();
+            let t = tabla.get(&id).cloned().unwrap_or_else(|| {
+                errores.push(SemanticError {
+                    linea,
+                    var: id.clone(),
+                    msg: format!("Variable '{}' usada antes de asignarse (NameError)", id),
+                });
+                "desconocido".to_string()
+            });
+            return (AstNode { name: formatear_etiqueta(name, Some(&t), None), linea, children: None }, t);
+        }
+        if name.starts_with("Asignación:") {
+            let id = name.replacen("Asignación:", "", 1).trim().to_string();
+            let mut ch = Vec::new();
+            let mut t_val = "any".to_string();
+            if let Some(children) = &nodo.children {
+                if let Some(e) = children.first() {
+                    let (an, tp) = inferir_py(e, tabla, errores);
+                    t_val = tp;
+                    ch.push(an);
+                }
+            }
+            tabla.insert(id, t_val.clone());
+            return (AstNode { name: formatear_etiqueta(name, Some(&t_val), None), linea, children: Some(ch) }, "void".to_string());
+        }
+        if name == "Entrada (cin)" {
+            let mut ch = Vec::new();
+            if let Some(children) = &nodo.children {
+                for c in children {
+                    if c.name.starts_with("Destino:") {
+                        let id = c.name.replacen("Destino:", "", 1).trim().to_string();
+                        tabla.insert(id, "int".to_string());
+                        ch.push(AstNode { name: formatear_etiqueta(&c.name, Some("int"), None), linea: c.linea, children: None });
+                    }
+                }
+            }
+            return (AstNode { name: "Entrada (input)".to_string(), linea, children: Some(ch) }, "void".to_string());
+        }
+
+        let mut ch = Vec::new();
+        if let Some(children) = &nodo.children {
+            for c in children {
+                ch.push(inferir_py(c, tabla, errores).0);
+            }
+        }
+        (AstNode { name: name.clone(), linea, children: if ch.is_empty() { None } else { Some(ch) } }, "void".to_string())
+    }
+
+    let annotated = ast_root.map(|ast| inferir_py(ast, &mut tabla, &mut errores).0);
+    if errores.is_empty() {
+        output.push_str(&format!("Análisis semántico Python exitoso. {} símbolos inferidos.\n", tabla.len()));
+    } else {
+        for e in &errores {
+            output.push_str(&format!("Error [Línea {}]: {}\n", e.linea, e.msg));
+        }
+    }
+
+    SemanticResult {
+        success: errores.is_empty(),
+        output,
+        errores,
+        annotated_tree: annotated.clone(),
+        tree: annotated,
+    }
+}
+
+fn analizar_html(ast_root: Option<&AstNode>) -> SemanticResult {
+    let mut errores = Vec::new();
+    let mut count = 0usize;
+
+    fn recorrer_html(n: &AstNode, errores: &mut Vec<SemanticError>, count: &mut usize) {
+        if n.name.starts_with("Elemento") {
+            *count += 1;
+        }
+        if n.name.contains("(sin cerrar)") {
+            errores.push(SemanticError {
+                linea: n.linea,
+                var: n.name.clone(),
+                msg: format!("Etiqueta HTML sin etiqueta de cierre: {}", n.name),
+            });
+        }
+        if let Some(ch) = &n.children {
+            for c in ch {
+                recorrer_html(c, errores, count);
+            }
+        }
+    }
+
+    if let Some(ast) = ast_root {
+        recorrer_html(ast, &mut errores, &mut count);
+    }
+
+    let output = if errores.is_empty() {
+        format!("--- ANÁLISIS SEMÁNTICO HTML ---\n\nValidación DOM exitosa. {} elementos HTML verificados.\n", count)
+    } else {
+        let mut s = String::from("--- ANÁLISIS SEMÁNTICO HTML ---\n\n");
+        for e in &errores {
+            s.push_str(&format!("Error [Línea {}]: {}\n", e.linea, e.msg));
+        }
+        s
+    };
+
+    SemanticResult {
+        success: errores.is_empty(),
+        output,
+        errores,
+        annotated_tree: ast_root.cloned(),
+        tree: ast_root.cloned(),
+    }
+}
+
+fn analizar_ruby(ast_root: Option<&AstNode>) -> SemanticResult {
+    let mut errores: Vec<SemanticError> = Vec::new();
+    let mut avisos: Vec<String> = Vec::new();
+    let mut tabla: HashMap<String, (String, Option<String>)> = HashMap::new();
+    let mut metodos: HashMap<String, String> = HashMap::new();
+    let mut output = String::from("--- ANÁLISIS SEMÁNTICO (Ruby - Tipado Dinámico y Fuerte) ---\n\n");
+
+    fn es_num_rb(t: &str) -> bool {
+        t == "Integer" || t == "Float"
+    }
+
+    fn es_constante_rb(id: &str) -> bool {
+        id.chars()
+            .next()
+            .map(|c| c.is_ascii_uppercase())
+            .unwrap_or(false)
+    }
+
+    fn inferir_rb(
+        nodo: &AstNode,
+        tabla: &mut HashMap<String, (String, Option<String>)>,
+        metodos: &mut HashMap<String, String>,
+        errores: &mut Vec<SemanticError>,
+        avisos: &mut Vec<String>,
+    ) -> (AstNode, String, Option<String>) {
+        let name = &nodo.name;
+        let linea = nodo.linea;
+
+        if name.starts_with("Número:") {
+            let v = name.replacen("Número:", "", 1).trim().to_string();
+            let t = if v.contains('.') { "Float" } else { "Integer" };
+            return (
+                AstNode {
+                    name: formatear_etiqueta(name, Some(t), Some(&v)),
+                    linea,
+                    children: None,
+                },
+                t.to_string(),
+                Some(v),
+            );
+        }
+
+        if name.starts_with("Booleano:") {
+            let v = name.replacen("Booleano:", "", 1).trim().to_string();
+            return (
+                AstNode {
+                    name: formatear_etiqueta(name, Some("Bool"), Some(&v)),
+                    linea,
+                    children: None,
+                },
+                "Bool".to_string(),
+                Some(v),
+            );
+        }
+
+        if name.starts_with("Nil:") {
+            return (
+                AstNode {
+                    name: formatear_etiqueta(name, Some("NilClass"), Some("nil")),
+                    linea,
+                    children: None,
+                },
+                "NilClass".to_string(),
+                Some("nil".to_string()),
+            );
+        }
+
+        if name.starts_with("Cadena:") {
+            let v = name.replacen("Cadena:", "", 1).trim().to_string();
+            return (
+                AstNode {
+                    name: formatear_etiqueta(name, Some("String"), Some(&v)),
+                    linea,
+                    children: None,
+                },
+                "String".to_string(),
+                Some(v),
+            );
+        }
+
+        if name.starts_with("Símbolo:") {
+            let v = name.replacen("Símbolo:", "", 1).trim().to_string();
+            return (
+                AstNode {
+                    name: formatear_etiqueta(name, Some("Symbol"), Some(&v)),
+                    linea,
+                    children: None,
+                },
+                "Symbol".to_string(),
+                Some(v),
+            );
+        }
+
+        if name == "Arreglo [ ]" {
+            let mut ch = Vec::new();
+            if let Some(children) = &nodo.children {
+                for c in children {
+                    ch.push(inferir_rb(c, tabla, metodos, errores, avisos).0);
+                }
+            }
+            return (
+                AstNode {
+                    name: formatear_etiqueta(name, Some("Array"), None),
+                    linea,
+                    children: if ch.is_empty() { None } else { Some(ch) },
+                },
+                "Array".to_string(),
+                None,
+            );
+        }
+
+        if name == "Hash { }" {
+            let mut ch = Vec::new();
+            if let Some(children) = &nodo.children {
+                for c in children {
+                    if c.name == "Par Hash" {
+                        let mut pch = Vec::new();
+                        if let Some(p_kids) = &c.children {
+                            if let Some(k) = p_kids.get(0) {
+                                // Llave Symbol/ID no dispara NameError
+                                pch.push(AstNode {
+                                    name: formatear_etiqueta(&k.name, Some("Symbol"), None),
+                                    linea: k.linea,
+                                    children: None,
+                                });
+                            }
+                            if let Some(v) = p_kids.get(1) {
+                                pch.push(inferir_rb(v, tabla, metodos, errores, avisos).0);
+                            }
+                        }
+                        ch.push(AstNode {
+                            name: c.name.clone(),
+                            linea: c.linea,
+                            children: Some(pch),
+                        });
+                    } else {
+                        ch.push(inferir_rb(c, tabla, metodos, errores, avisos).0);
+                    }
+                }
+            }
+            return (
+                AstNode {
+                    name: formatear_etiqueta(name, Some("Hash"), None),
+                    linea,
+                    children: if ch.is_empty() { None } else { Some(ch) },
+                },
+                "Hash".to_string(),
+                None,
+            );
+        }
+
+        if name.starts_with("Rango (") {
+            let mut ch = Vec::new();
+            if let Some(children) = &nodo.children {
+                for c in children {
+                    ch.push(inferir_rb(c, tabla, metodos, errores, avisos).0);
+                }
+            }
+            return (
+                AstNode {
+                    name: formatear_etiqueta(name, Some("Range"), None),
+                    linea,
+                    children: Some(ch),
+                },
+                "Range".to_string(),
+                None,
+            );
+        }
+
+        if name.starts_with("Identificador:") {
+            let id = name.replacen("Identificador:", "", 1).trim().to_string();
+            if id.starts_with('@') || id.starts_with('$') {
+                let (tp, val) = tabla
+                    .get(&id)
+                    .cloned()
+                    .unwrap_or_else(|| ("NilClass".to_string(), Some("nil".to_string())));
+                return (
+                    AstNode {
+                        name: formatear_etiqueta(name, Some(&tp), val.as_deref()),
+                        linea,
+                        children: None,
+                    },
+                    tp,
+                    val,
+                );
+            }
+            if let Some((tp, val)) = tabla.get(&id).cloned() {
+                return (
+                    AstNode {
+                        name: formatear_etiqueta(name, Some(&tp), val.as_deref()),
+                        linea,
+                        children: None,
+                    },
+                    tp,
+                    val,
+                );
+            }
+            if let Some(ret_tp) = metodos.get(&id).cloned() {
+                return (
+                    AstNode {
+                        name: formatear_etiqueta(name, Some(&ret_tp), None),
+                        linea,
+                        children: None,
+                    },
+                    ret_tp,
+                    None,
+                );
+            }
+            errores.push(SemanticError {
+                linea,
+                var: id.clone(),
+                msg: format!(
+                    "NameError: variable local o método '{}' no definido antes de su uso",
+                    id
+                ),
+            });
+            return (
+                AstNode {
+                    name: format!("{}  [ERROR: NameError]", name),
+                    linea,
+                    children: None,
+                },
+                "Error".to_string(),
+                None,
+            );
+        }
+
+        if name.starts_with("Llamada: ") {
+            let fname = name.replacen("Llamada: ", "", 1).trim().to_string();
+            let mut ch = Vec::new();
+            if let Some(children) = &nodo.children {
+                for c in children {
+                    ch.push(inferir_rb(c, tabla, metodos, errores, avisos).0);
+                }
+            }
+            let tp = metodos
+                .get(&fname)
+                .cloned()
+                .unwrap_or_else(|| "Any".to_string());
+            return (
+                AstNode {
+                    name: formatear_etiqueta(name, Some(&tp), None),
+                    linea,
+                    children: if ch.is_empty() { None } else { Some(ch) },
+                },
+                tp,
+                None,
+            );
+        }
+
+        if name.starts_with("Método (.") {
+            let mname = name
+                .trim_start_matches("Método (.")
+                .trim_end_matches(')')
+                .to_string();
+            let mut ch = Vec::new();
+            let mut recv_tp = "Any".to_string();
+            let saved_tabla = tabla.clone();
+            if let Some(children) = &nodo.children {
+                for (idx, c) in children.iter().enumerate() {
+                    if c.name.starts_with("Parámetro: ") {
+                        let p = c.name.replacen("Parámetro: ", "", 1).trim().to_string();
+                        tabla.insert(p, ("Any".to_string(), None));
+                        ch.push(AstNode {
+                            name: formatear_etiqueta(&c.name, Some("Any"), None),
+                            linea: c.linea,
+                            children: None,
+                        });
+                    } else {
+                        let (an, tp, _) = inferir_rb(c, tabla, metodos, errores, avisos);
+                        if idx == 0 {
+                            recv_tp = tp;
+                        }
+                        ch.push(an);
+                    }
+                }
+            }
+            *tabla = saved_tabla;
+            let ret = match mname.as_str() {
+                "length" | "size" | "to_i" => "Integer",
+                "to_f" => "Float",
+                "upcase" | "downcase" | "chomp" | "to_s" | "inspect" => "String",
+                "nil?" | "empty?" | "include?" => "Bool",
+                "class" => "Class",
+                "map" | "select" => "Array",
+                _ => recv_tp.as_str(),
+            };
+            return (
+                AstNode {
+                    name: formatear_etiqueta(name, Some(ret), None),
+                    linea,
+                    children: Some(ch),
+                },
+                ret.to_string(),
+                None,
+            );
+        }
+
+        if name.starts_with("Agrupación") {
+            let mut ch = Vec::new();
+            let mut tp = "Any".to_string();
+            let mut val = None;
+            if let Some(children) = &nodo.children {
+                if let Some(f) = children.first() {
+                    let (an, t, v) = inferir_rb(f, tabla, metodos, errores, avisos);
+                    tp = t;
+                    val = v;
+                    ch.push(an);
+                }
+            }
+            return (
+                AstNode {
+                    name: formatear_etiqueta(name, Some(&tp), val.as_deref()),
+                    linea,
+                    children: Some(ch),
+                },
+                tp,
+                val,
+            );
+        }
+
+        if name.starts_with("Op Unaria") {
+            let mut ch = Vec::new();
+            let mut tp = "Any".to_string();
+            if let Some(children) = &nodo.children {
+                if let Some(f) = children.first() {
+                    let (an, t, _) = inferir_rb(f, tabla, metodos, errores, avisos);
+                    tp = if name.contains('!') { "Bool".to_string() } else { t };
+                    ch.push(an);
+                }
+            }
+            return (
+                AstNode {
+                    name: formatear_etiqueta(name, Some(&tp), None),
+                    linea,
+                    children: Some(ch),
+                },
+                tp,
+                None,
+            );
+        }
+
+        if name.starts_with("Operación ") || name.starts_with("Op Lógico") || name.starts_with("Potencia") {
+            let mut ch_out = Vec::new();
+            let mut t_izq = "Any".to_string();
+            let mut t_der = "Any".to_string();
+            let mut v_izq: Option<String> = None;
+            let mut v_der: Option<String> = None;
+
+            if let Some(children) = &nodo.children {
+                for c in children {
+                    if c.name == "Izq" || c.name == "Base" || c.name == "Der" || c.name == "Exponente" {
+                        let mut sub = Vec::new();
+                        if let Some(gc) = &c.children {
+                            if let Some(s) = gc.first() {
+                                let (an, tp, vl) = inferir_rb(s, tabla, metodos, errores, avisos);
+                                if c.name == "Izq" || c.name == "Base" {
+                                    t_izq = tp;
+                                    v_izq = vl;
+                                } else {
+                                    t_der = tp;
+                                    v_der = vl;
+                                }
+                                sub.push(an);
+                            }
+                        }
+                        ch_out.push(AstNode {
+                            name: c.name.clone(),
+                            linea: c.linea,
+                            children: Some(sub),
+                        });
+                    }
+                }
+            }
+
+            let mut res_val: Option<String> = None;
+            let mut has_err = false;
+            let res_tipo = if name.starts_with("Operación Append") {
+                if t_izq == "Array" || t_izq == "String" || t_izq == "Any" {
+                    t_izq.clone()
+                } else {
+                    "Any".to_string()
+                }
+            } else if name.contains("<=>") {
+                if t_izq != "Error" && t_der != "Error" && t_izq != "Any" && t_der != "Any"
+                    && !(es_num_rb(&t_izq) && es_num_rb(&t_der))
+                    && t_izq != t_der
+                {
+                    "NilClass".to_string()
+                } else {
+                    if let (Some(a), Some(b)) = (
+                        v_izq.as_deref().and_then(evaluar_a_numero),
+                        v_der.as_deref().and_then(evaluar_a_numero),
+                    ) {
+                        res_val = Some(if a < b { "-1" } else if a > b { "1" } else { "0" }.to_string());
+                    }
+                    "Integer".to_string()
+                }
+            } else if name.starts_with("Operación Relacional") || name.starts_with("Op Lógico") {
+                "Bool".to_string()
+            } else if name.starts_with("Operación Aditiva: +") {
+                if t_izq == "Error" || t_der == "Error" {
+                    "Error".to_string()
+                } else if es_num_rb(&t_izq) && es_num_rb(&t_der) {
+                    let rt = if t_izq == "Float" || t_der == "Float" { "Float" } else { "Integer" };
+                    if let (Some(a), Some(b)) = (
+                        v_izq.as_deref().and_then(evaluar_a_numero),
+                        v_der.as_deref().and_then(evaluar_a_numero),
+                    ) {
+                        let td = if rt == "Float" { TipoDato::Float } else { TipoDato::Int };
+                        res_val = Some(formatear_resultado(a + b, &td));
+                    }
+                    rt.to_string()
+                } else if (t_izq == "String" && t_der == "String") || (t_izq == "Array" && t_der == "Array") {
+                    t_izq.clone()
+                } else if t_izq == "Any" || t_der == "Any" {
+                    "Any".to_string()
+                } else {
+                    has_err = true;
+                    errores.push(SemanticError {
+                        linea,
+                        var: "+".to_string(),
+                        msg: format!(
+                            "TypeError: no implicit conversion of {} into {} (Tipado fuerte en Ruby)",
+                            t_der, t_izq
+                        ),
+                    });
+                    "Error".to_string()
+                }
+            } else if name.starts_with("Operación Multiplicativa: *") {
+                if t_izq == "Error" || t_der == "Error" {
+                    "Error".to_string()
+                } else if es_num_rb(&t_izq) && es_num_rb(&t_der) {
+                    let rt = if t_izq == "Float" || t_der == "Float" { "Float" } else { "Integer" };
+                    if let (Some(a), Some(b)) = (
+                        v_izq.as_deref().and_then(evaluar_a_numero),
+                        v_der.as_deref().and_then(evaluar_a_numero),
+                    ) {
+                        let td = if rt == "Float" { TipoDato::Float } else { TipoDato::Int };
+                        res_val = Some(formatear_resultado(a * b, &td));
+                    }
+                    rt.to_string()
+                } else if t_izq == "String" && t_der == "Integer" {
+                    "String".to_string()
+                } else if t_izq == "Any" || t_der == "Any" {
+                    "Any".to_string()
+                } else {
+                    has_err = true;
+                    errores.push(SemanticError {
+                        linea,
+                        var: "*".to_string(),
+                        msg: format!(
+                            "TypeError: no se puede multiplicar {} por {} (Tipado fuerte en Ruby)",
+                            t_izq, t_der
+                        ),
+                    });
+                    "Error".to_string()
+                }
+            } else {
+                // '-', '/', '%', '**'
+                if t_izq == "Error" || t_der == "Error" {
+                    "Error".to_string()
+                } else if (name.contains('/') || name.contains('%'))
+                    && v_der.as_deref().and_then(evaluar_a_numero) == Some(0.0)
+                {
+                    has_err = true;
+                    errores.push(SemanticError {
+                        linea,
+                        var: "/".to_string(),
+                        msg: "ZeroDivisionError: división entre cero en tiempo de compilación".to_string(),
+                    });
+                    "Error".to_string()
+                } else if es_num_rb(&t_izq) && es_num_rb(&t_der) {
+                    let rt = if t_izq == "Float" || t_der == "Float" { "Float" } else { "Integer" };
+                    if let (Some(a), Some(b)) = (
+                        v_izq.as_deref().and_then(evaluar_a_numero),
+                        v_der.as_deref().and_then(evaluar_a_numero),
+                    ) {
+                        let td = if rt == "Float" { TipoDato::Float } else { TipoDato::Int };
+                        let calc = if name.contains('-') {
+                            Some(a - b)
+                        } else if name.contains('/') && b != 0.0 {
+                            Some(if rt == "Integer" { (a as i64 / b as i64) as f64 } else { a / b })
+                        } else if name.contains('%') && b != 0.0 {
+                            Some((a as i64 % b as i64) as f64)
+                        } else if name.starts_with("Potencia") {
+                            Some(a.powf(b))
+                        } else {
+                            None
+                        };
+                        if let Some(r) = calc {
+                            res_val = Some(formatear_resultado(r, &td));
+                        }
+                    }
+                    rt.to_string()
+                } else if t_izq == "Any" || t_der == "Any" {
+                    "Any".to_string()
+                } else {
+                    has_err = true;
+                    errores.push(SemanticError {
+                        linea,
+                        var: name.clone(),
+                        msg: format!(
+                            "TypeError: operación '{}' incompatible entre {} y {} (Tipado fuerte)",
+                            name, t_izq, t_der
+                        ),
+                    });
+                    "Error".to_string()
+                }
+            };
+
+            let label = if has_err {
+                format!("{}  [ERROR: TypeError]", name)
+            } else {
+                formatear_etiqueta(name, Some(&res_tipo), res_val.as_deref())
+            };
+            return (
+                AstNode {
+                    name: label,
+                    linea,
+                    children: Some(ch_out),
+                },
+                res_tipo,
+                res_val,
+            );
+        }
+
+        if name.starts_with("Asignación:") {
+            let id = name.replacen("Asignación:", "", 1).trim().to_string();
+            if es_constante_rb(&id) && tabla.contains_key(&id) {
+                avisos.push(format!(
+                    "Aviso [Línea {}]: constante '{}' ya inicializada (warning en Ruby).",
+                    linea, id
+                ));
+            }
+            let mut ch_out = Vec::new();
+            let mut t_val = "Any".to_string();
+            let mut v_val: Option<String> = None;
+            if let Some(children) = &nodo.children {
+                if let Some(expr) = children.first() {
+                    let (an, tp, vl) = inferir_rb(expr, tabla, metodos, errores, avisos);
+                    t_val = tp;
+                    v_val = vl;
+                    ch_out.push(an);
+                }
+            }
+            tabla.insert(id, (t_val.clone(), v_val.clone()));
+            return (
+                AstNode {
+                    name: formatear_etiqueta(name, Some(&t_val), v_val.as_deref()),
+                    linea,
+                    children: Some(ch_out),
+                },
+                "Void".to_string(),
+                None,
+            );
+        }
+
+        if name == "Entrada (cin)" {
+            let mut ch_out = Vec::new();
+            if let Some(children) = &nodo.children {
+                for c in children {
+                    if c.name.starts_with("Destino:") {
+                        let id = c.name.replacen("Destino:", "", 1).trim().to_string();
+                        tabla.insert(id, ("Integer".to_string(), Some("dinámico".to_string())));
+                        ch_out.push(AstNode {
+                            name: formatear_etiqueta(&c.name, Some("Integer"), Some("gets")),
+                            linea: c.linea,
+                            children: None,
+                        });
+                    }
+                }
+            }
+            return (
+                AstNode {
+                    name: "Entrada (gets)".to_string(),
+                    linea,
+                    children: Some(ch_out),
+                },
+                "Void".to_string(),
+                None,
+            );
+        }
+
+        if name.starts_with("Función: ") {
+            let fname = name.replacen("Función: ", "", 1).trim().to_string();
+            metodos.insert(fname.clone(), "Any".to_string());
+            let saved_tabla = tabla.clone();
+            let mut ch_out = Vec::new();
+            if let Some(children) = &nodo.children {
+                for c in children {
+                    if c.name.starts_with("Parámetro: ") {
+                        let p = c.name.replacen("Parámetro: ", "", 1).trim().to_string();
+                        tabla.insert(p, ("Any".to_string(), None));
+                        ch_out.push(AstNode {
+                            name: formatear_etiqueta(&c.name, Some("Any"), None),
+                            linea: c.linea,
+                            children: None,
+                        });
+                    } else {
+                        ch_out.push(inferir_rb(c, tabla, metodos, errores, avisos).0);
+                    }
+                }
+            }
+            *tabla = saved_tabla;
+            return (
+                AstNode {
+                    name: name.clone(),
+                    linea,
+                    children: Some(ch_out),
+                },
+                "Void".to_string(),
+                None,
+            );
+        }
+
+        if name.starts_with("Clase: ") {
+            let cname = name
+                .replacen("Clase: ", "", 1)
+                .split('<')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if !cname.is_empty() {
+                tabla.insert(cname, ("Class".to_string(), None));
+            }
+            let mut ch_out = Vec::new();
+            if let Some(children) = &nodo.children {
+                for c in children {
+                    ch_out.push(inferir_rb(c, tabla, metodos, errores, avisos).0);
+                }
+            }
+            return (
+                AstNode {
+                    name: name.clone(),
+                    linea,
+                    children: Some(ch_out),
+                },
+                "Void".to_string(),
+                None,
+            );
+        }
+
+        let mut ch_out = Vec::new();
+        if let Some(children) = &nodo.children {
+            for c in children {
+                ch_out.push(inferir_rb(c, tabla, metodos, errores, avisos).0);
+            }
+        }
+        (
+            AstNode {
+                name: name.clone(),
+                linea,
+                children: if ch_out.is_empty() { None } else { Some(ch_out) },
+            },
+            "Void".to_string(),
+            None,
+        )
+    }
+
+    let annotated = ast_root.map(|ast| inferir_rb(ast, &mut tabla, &mut metodos, &mut errores, &mut avisos).0);
+    for a in &avisos {
+        output.push_str(&format!("{}\n", a));
+    }
+    if errores.is_empty() {
+        output.push_str(&format!(
+            "Análisis semántico Ruby exitoso (Tipado fuerte verificado). {} símbolos registrados.\n",
+            tabla.len()
+        ));
+    } else {
+        for e in &errores {
+            output.push_str(&format!("Error Semántico [Línea {}]: {}\n", e.linea, e.msg));
+        }
+    }
+
+    SemanticResult {
+        success: errores.is_empty(),
+        output,
+        errores,
+        annotated_tree: annotated.clone(),
+        tree: annotated,
     }
 }

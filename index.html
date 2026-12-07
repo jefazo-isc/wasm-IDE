@@ -8,7 +8,7 @@
     <meta http-equiv="Expires" content="0">
     <link rel="icon" type="image/png" href="favicon.png">
     <link rel="shortcut icon" href="favicon.ico">
-    <link rel="stylesheet" href="assets/css/style.css?v=20261016_mod4">
+    <link rel="stylesheet" href="assets/css/style.css?v=20261119_1">
     <script src="https://cdn.jsdelivr.net/npm/lucide@latest/dist/umd/lucide.min.js"></script>
 </head>
 <body>
@@ -38,6 +38,8 @@
                     <button onclick="compilarFase('semantico')"><i data-lucide="brain"></i> Semántico</button>
                     <button onclick="compilarFase('intermedio')"><i data-lucide="binary"></i> Intermedio</button>
                     <button onclick="compilarFase('simbolos')"><i data-lucide="table"></i> Símbolos</button>
+                    <button onclick="compilarFase('optimizacion')"><i data-lucide="zap"></i> Optimización / TM</button>
+                    <button onclick="compilarFase('paradigmas')"><i data-lucide="book-open"></i> Paradigmas</button>
                     <div class="separator"></div>
                     <button onclick="compilarFase('ejecucion')" class="btn-ejecutar"><i data-lucide="play"></i> Ejecutar</button>
                 </div>
@@ -68,12 +70,32 @@
         </div>
         
         <div class="menu-right">
+            <select id="lang_mode_selector" class="top-select" onchange="cambiarModoLenguaje(this.value)" title="Seleccionar modo de lenguaje del compilador">
+                <option value="c">Modo: C (.c / .txt)</option>
+                <option value="tiny">Modo: TINY (.tny)</option>
+                <option value="python">Modo: Python (.py)</option>
+                <option value="ruby">Modo: Ruby (.rb)</option>
+                <option value="html">Modo: HTML (.html)</option>
+            </select>
+            <select id="example_selector" class="top-select" onchange="cargarEjemploRapido(this.value); this.value='';" title="Cargar programa de ejemplo">
+                <option value="">Ejemplos...</option>
+                <option value="factorial.rb">Ruby: factorial.rb</option>
+                <option value="sintaxis_y_bloques.rb">Ruby: sintaxis_y_bloques.rb</option>
+                <option value="error_tipado_fuerte.rb">Ruby: error_tipado_fuerte.rb</option>
+                <option value="factorial.tny">TINY: factorial.tny</option>
+                <option value="compiladores2.tny">TINY: compiladores2.tny</option>
+                <option value="rubrica_valido.tny">TINY: rubrica_valido.tny</option>
+                <option value="rubrica_errores.tny">TINY: rubrica_errores.tny</option>
+                <option value="ejemplo.c">C: factorial_simple.c</option>
+                <option value="ejemplo.py">Python: promedio.py</option>
+                <option value="ejemplo.html">HTML: demo.html</option>
+            </select>
             <button class="menu-btn" onclick="nuevoArchivo()" title="Nuevo"><i data-lucide="file-plus"></i></button>
             <button class="menu-btn" onclick="guardarArchivo()" title="Guardar"><i data-lucide="save"></i></button>
             <button class="menu-btn" onclick="toggleTheme()" title="Cambiar tema"><i data-lucide="sun-moon"></i></button>
             <button class="menu-btn" onclick="toggleRightPanel()" title="Panel Compilador"><i data-lucide="panel-right"></i></button>
             <button class="menu-btn" onclick="toggleAIPanel()" title="Asistente IA"><i data-lucide="bot"></i></button>
-            <button class="menu-btn btn-ejecutar" onclick="compilarFase('ejecucion')" title="Ejecutar"><i data-lucide="play"></i></button>
+            <button class="menu-btn btn-ejecutar" onclick="revisarTodoParaMaestra()" title="Compilar todas las fases y ejecutar"><i data-lucide="play"></i></button>
         </div>
     </div>
 
@@ -210,40 +232,46 @@
                 <div class="tab" onclick="showRightPanel(event, 'semantico')">Semántico</div>
                 <div class="tab" onclick="showRightPanel(event, 'intermedio')">Intermedio</div>
                 <div class="tab" onclick="showRightPanel(event, 'simbolos')">Símbolos</div>
+                <div class="tab" onclick="showRightPanel(event, 'optimizacion')">Opt / TM</div>
                 <div class="tab" onclick="showRightPanel(event, 'ejecucion')">Resultados</div>
+                <div class="tab" onclick="showRightPanel(event, 'paradigmas')">Paradigmas</div>
             </div>
             <div class="panel-content right-content" id="panel_lexico">Esperando...</div>
             <div class="panel-content right-content oculto" id="panel_sintactico">Esperando...</div>
             <div class="panel-content right-content oculto" id="panel_semantico">Esperando...</div>
             <div class="panel-content right-content oculto" id="panel_intermedio">Esperando...</div>
             <div class="panel-content right-content oculto" id="panel_simbolos">Esperando...</div>
+            <div class="panel-content right-content oculto" id="panel_optimizacion">Esperando...</div>
             <div class="panel-content right-content oculto" id="panel_ejecucion">Esperando...</div>
+            <div class="panel-content right-content oculto" id="panel_paradigmas">Esperando...</div>
         </div>
     </div>
 
     <input type="hidden" id="current_filename" value="/testLexico.txt">
 
     <!-- Módulos del Compilador Client-side -->
+    <script src="assets/js/compiler/lang.js?v=20261119_1"></script>
     <script src="assets/js/compiler/lexer.js?v=20261018_3"></script>
     <script src="assets/js/compiler/parser.js?v=20261018_3"></script>
     <script src="assets/js/compiler/semantic.js?v=20261018_5"></script>
     <script src="assets/js/compiler/symbols.js?v=20261018_3"></script>
     <script src="assets/js/compiler/intermediate.js?v=20261018_3"></script>
-    <script src="assets/js/compiler/vm.js?v=20261018_3"></script>
-    <script src="assets/js/compiler/engine.js?v=20261018_5"></script>
+    <script src="assets/js/compiler/runtime_env.js?v=20261119_1"></script>
+    <script src="assets/js/compiler/vm.js?v=20261119_1"></script>
+    <script src="assets/js/compiler/engine.js?v=20261119_1"></script>
     
     <!-- Sistema de Archivos e IA -->
-    <script src="assets/js/fs/virtual_fs.js?v=20261018_3"></script>
+    <script src="assets/js/fs/virtual_fs.js?v=20261119_1"></script>
     <script src="assets/js/ai/ai_client.js?v=20261018_3"></script>
     
     <!-- Componentes de Interfaz y Diálogos -->
     <script src="assets/js/ui_utils.js?v=20261018_3"></script>
 
     <!-- Paneles y Visualizadores del Compilador -->
-    <script src="assets/js/compiler_panel.js?v=20261018_3"></script>
+    <script src="assets/js/compiler_panel.js?v=20261119_1"></script>
 
     <!-- Motor del Editor de Código -->
-    <script src="assets/js/editor.js?v=20261018_3"></script>
+    <script src="assets/js/editor.js?v=20261119_1"></script>
 
     <!-- Gestor de Workspace, Pestañas y Archivos -->
     <script src="assets/js/workspace_manager.js?v=20261018_3"></script>

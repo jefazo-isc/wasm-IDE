@@ -13,6 +13,20 @@ export function analizar_lexico(codigo) {
 
 /**
  * @param {string} codigo
+ * @param {string} lenguaje
+ * @returns {any}
+ */
+export function analizar_lexico_lang(codigo, lenguaje) {
+    const ptr0 = passStringToWasm0(codigo, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passStringToWasm0(lenguaje, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.analizar_lexico_lang(ptr0, len0, ptr1, len1);
+    return ret;
+}
+
+/**
+ * @param {string} codigo
  * @returns {any}
  */
 export function analizar_semantico(codigo) {
@@ -24,12 +38,54 @@ export function analizar_semantico(codigo) {
 
 /**
  * @param {string} codigo
+ * @param {string} lenguaje
+ * @returns {any}
+ */
+export function analizar_semantico_lang(codigo, lenguaje) {
+    const ptr0 = passStringToWasm0(codigo, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passStringToWasm0(lenguaje, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.analizar_semantico_lang(ptr0, len0, ptr1, len1);
+    return ret;
+}
+
+/**
+ * @param {string} codigo
  * @returns {any}
  */
 export function analizar_sintactico(codigo) {
     const ptr0 = passStringToWasm0(codigo, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     const len0 = WASM_VECTOR_LEN;
     const ret = wasm.analizar_sintactico(ptr0, len0);
+    return ret;
+}
+
+/**
+ * @param {string} codigo
+ * @param {string} lenguaje
+ * @returns {any}
+ */
+export function analizar_sintactico_lang(codigo, lenguaje) {
+    const ptr0 = passStringToWasm0(codigo, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passStringToWasm0(lenguaje, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.analizar_sintactico_lang(ptr0, len0, ptr1, len1);
+    return ret;
+}
+
+/**
+ * @param {string} codigo
+ * @param {string} lenguaje
+ * @returns {any}
+ */
+export function generar_codigo_tm(codigo, lenguaje) {
+    const ptr0 = passStringToWasm0(codigo, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passStringToWasm0(lenguaje, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.generar_codigo_tm(ptr0, len0, ptr1, len1);
     return ret;
 }
 
@@ -54,12 +110,76 @@ export function generar_intermedio(codigo) {
 
 /**
  * @param {string} codigo
+ * @param {string} lenguaje
+ * @returns {any}
+ */
+export function generar_intermedio_avanzado(codigo, lenguaje) {
+    const ptr0 = passStringToWasm0(codigo, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passStringToWasm0(lenguaje, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.generar_intermedio_avanzado(ptr0, len0, ptr1, len1);
+    return ret;
+}
+
+/**
+ * @param {string} codigo
+ * @param {string} lenguaje
+ * @returns {string}
+ */
+export function generar_intermedio_lang(codigo, lenguaje) {
+    let deferred3_0;
+    let deferred3_1;
+    try {
+        const ptr0 = passStringToWasm0(codigo, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(lenguaje, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.generar_intermedio_lang(ptr0, len0, ptr1, len1);
+        deferred3_0 = ret[0];
+        deferred3_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred3_0, deferred3_1, 1);
+    }
+}
+
+/**
+ * @param {string} codigo
  * @returns {any}
  */
 export function generar_simbolos(codigo) {
     const ptr0 = passStringToWasm0(codigo, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
     const len0 = WASM_VECTOR_LEN;
     const ret = wasm.generar_simbolos(ptr0, len0);
+    return ret;
+}
+
+/**
+ * @param {string} codigo
+ * @param {string} lenguaje
+ * @returns {any}
+ */
+export function generar_simbolos_lang(codigo, lenguaje) {
+    const ptr0 = passStringToWasm0(codigo, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passStringToWasm0(lenguaje, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.generar_simbolos_lang(ptr0, len0, ptr1, len1);
+    return ret;
+}
+
+/**
+ * @param {string} codigo
+ * @param {string} lenguaje
+ * @returns {any}
+ */
+export function optimizar_codigo(codigo, lenguaje) {
+    const ptr0 = passStringToWasm0(codigo, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passStringToWasm0(lenguaje, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.optimizar_codigo(ptr0, len0, ptr1, len1);
     return ret;
 }
 function __wbg_get_imports() {

@@ -120,7 +120,15 @@ do
         cin >> mas;
         cout << x;
     end
-}`
+}`,
+        '/factorial.rb': `# Factorial interactivo en Ruby (Compiladores II)
+x = gets.to_i
+fact = 1
+while x > 0
+  fact = fact * x
+  x -= 1
+end
+puts fact`
     },
 
     init() {
@@ -376,7 +384,7 @@ do
                 const [fileHandle] = await window.showOpenFilePicker({
                     types: [{
                         description: 'Archivos de código',
-                        accept: { 'text/plain': ['.txt', '.cpp', '.c', '.ide'] }
+                        accept: { 'text/plain': ['.txt', '.cpp', '.c', '.tny', '.py', '.rb', '.html', '.ide'] }
                     }]
                 });
                 const file = await fileHandle.getFile();
@@ -395,7 +403,7 @@ do
         return new Promise((resolve) => {
             const input = document.createElement('input');
             input.type = 'file';
-            input.accept = '.txt,.cpp,.c,.ide,text/*';
+            input.accept = '.txt,.cpp,.c,.tny,.py,.rb,.html,.ide,text/*';
             input.onchange = async (e) => {
                 const file = e.target.files[0];
                 if (!file) return resolve({ success: false, cancelado: true });
@@ -416,7 +424,7 @@ do
                     suggestedName: nombre || 'archivo.txt',
                     types: [{
                         description: 'Archivo de código',
-                        accept: { 'text/plain': ['.txt', '.cpp', '.c', '.ide'] }
+                        accept: { 'text/plain': ['.txt', '.cpp', '.c', '.tny', '.py', '.rb', '.html', '.ide'] }
                     }]
                 });
                 const writable = await handle.createWritable();
