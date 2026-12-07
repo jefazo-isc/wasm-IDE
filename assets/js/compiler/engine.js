@@ -162,9 +162,6 @@ const CompilerEngine = {
                 return VirtualMachine.ejecutar(codigoFuente, lang, inputs);
             }
 
-            case 'paradigmas':
-                return { success: true };
-
             default:
                 return `Error: Fase del compilador '${fase}' no encontrada.`;
         }

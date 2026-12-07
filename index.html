@@ -39,7 +39,6 @@
                     <button onclick="compilarFase('intermedio')"><i data-lucide="binary"></i> Intermedio</button>
                     <button onclick="compilarFase('simbolos')"><i data-lucide="table"></i> Símbolos</button>
                     <button onclick="compilarFase('optimizacion')"><i data-lucide="zap"></i> Optimización / TM</button>
-                    <button onclick="compilarFase('paradigmas')"><i data-lucide="book-open"></i> Paradigmas</button>
                     <div class="separator"></div>
                     <button onclick="compilarFase('ejecucion')" class="btn-ejecutar"><i data-lucide="play"></i> Ejecutar</button>
                 </div>
@@ -243,7 +242,6 @@
                 <div class="tab" onclick="showRightPanel(event, 'simbolos')">Símbolos</div>
                 <div class="tab" onclick="showRightPanel(event, 'optimizacion')">Opt / TM</div>
                 <div class="tab" onclick="showRightPanel(event, 'ejecucion')">Resultados</div>
-                <div class="tab" onclick="showRightPanel(event, 'paradigmas')">Paradigmas</div>
             </div>
             <div class="panel-content right-content" id="panel_lexico">Esperando...</div>
             <div class="panel-content right-content oculto" id="panel_sintactico">Esperando...</div>
@@ -252,7 +250,6 @@
             <div class="panel-content right-content oculto" id="panel_simbolos">Esperando...</div>
             <div class="panel-content right-content oculto" id="panel_optimizacion">Esperando...</div>
             <div class="panel-content right-content oculto" id="panel_ejecucion">Esperando...</div>
-            <div class="panel-content right-content oculto" id="panel_paradigmas">Esperando...</div>
         </div>
     </div>
 
@@ -267,7 +264,7 @@
     <script src="assets/js/compiler/intermediate.js?v=20261207_2"></script>
     <script src="assets/js/compiler/runtime_env.js?v=20261119_1"></script>
     <script src="assets/js/compiler/vm.js?v=20261207_2"></script>
-    <script src="assets/js/compiler/engine.js?v=20261207_4"></script>
+    <script src="assets/js/compiler/engine.js?v=20261207_6"></script>
     
     <!-- Sistema de Archivos e IA -->
     <script src="assets/js/fs/virtual_fs.js?v=20261207_3"></script>
@@ -277,7 +274,7 @@
     <script src="assets/js/ui_utils.js?v=20261207_3"></script>
 
     <!-- Paneles y Visualizadores del Compilador -->
-    <script src="assets/js/compiler_panel.js?v=20261207_4"></script>
+    <script src="assets/js/compiler_panel.js?v=20261207_6"></script>
 
     <!-- Motor del Editor de Código -->
     <script src="assets/js/editor.js?v=20261207_4"></script>

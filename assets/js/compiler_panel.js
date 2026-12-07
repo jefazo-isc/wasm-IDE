@@ -34,10 +34,10 @@ function getLexicalClass(tipo) {
 }
 
 let autoCompileTimer = null;
-let ultimoCodigoCompilado = { sintactico: null, semantico: null, lexico: null, simbolos: null, intermedio: null, optimizacion: null, paradigmas: null };
+let ultimoCodigoCompilado = { sintactico: null, semantico: null, lexico: null, simbolos: null, intermedio: null, optimizacion: null };
 
 function resetearUltimoCodigoCompilado() {
-    ultimoCodigoCompilado = { sintactico: null, semantico: null, lexico: null, simbolos: null, intermedio: null, optimizacion: null, paradigmas: null };
+    ultimoCodigoCompilado = { sintactico: null, semantico: null, lexico: null, simbolos: null, intermedio: null, optimizacion: null };
 }
 
 function autoCompilarEnTiempoReal() {
@@ -667,38 +667,6 @@ async function compilarFase(fase, esTiempoReal = false) {
             }
             html += `</div>`;
             if (panelActivo) panelActivo.innerHTML = html;
-        } else if (fase === 'paradigmas') {
-            if (panelActivo) {
-                panelActivo.innerHTML = `
-                    <div class="panel-header-sticky"><div style="font-size:11px; color:var(--text-muted);">Unidad V: Lenguajes de Programación & Plan de Estudios (Unidades I–V)</div></div>
-                    <div style="padding:12px; overflow:auto; height:calc(100% - 42px); font-size:13px; line-height:1.5;">
-                        <h4 style="margin:0 0 8px;">Lenguajes, Paradigmas y Máquinas Virtuales</h4>
-                        <table class="lexical-table" style="margin-bottom:14px;">
-                            <thead><tr><th>Paradigma</th><th>Ejemplo en este IDE</th><th>Estrategia de Compilación / Ejecución</th></tr></thead>
-                            <tbody>
-                                <tr><td><strong>Orientado a Objetos Puro / Dinámico</strong></td><td><b>Ruby</b> (<code>.rb</code>)</td><td>En producción: Lexer/Ripper → AST/Prism → Bytecode YARV + YJIT. En este IDE: sigils (<code>@</code>,<code>@@</code>,<code>$</code>), tipado fuerte, <code>&lt;=&gt;</code>, bloques → TAC / TM.</td></tr>
-                                <tr><td><strong>Estructurado / Imperativo</strong></td><td><b>Indómito / C / TINY</b> (<code>.indomito</code>, <code>.c</code>, <code>.tny</code>)</td><td>AST → TAC → Código Objeto <code>.tm</code> → Máquina Virtual TM / TM-FP (registros R0..R7).</td></tr>
-                                <tr><td><strong>Multiparadigma / Dinámico</strong></td><td><b>Python</b> (<code>.py</code>)</td><td>Indentación (INDENT/DEDENT), inferencia dinámica de tipos → TAC / VM.</td></tr>
-                                <tr><td><strong>Declarativo / Marcado</strong></td><td><b>HTML</b> (<code>.html</code>)</td><td>Análisis léxico de etiquetas → Árbol DOM → Renderizado en motor del navegador.</td></tr>
-                                <tr><td><strong>Orientado a Objetos Clásico</strong></td><td>Java / C++ / C#</td><td>Tablas de métodos virtuales (vtable), herencia, objetos en Heap + GC.</td></tr>
-                                <tr><td><strong>Funcional</strong></td><td>Haskell / Lisp / Erlang</td><td>Funciones puras, inmutabilidad, recursión de cola y evaluación perezosa.</td></tr>
-                                <tr><td><strong>Máquinas Virtuales</strong></td><td>YARV / TM / Código P / JVM</td><td>Independencia de arquitectura mediante bytecode o código intermedio portable.</td></tr>
-                            </tbody>
-                        </table>
-                        <h4 style="margin:6px 0 8px;">Cobertura del Plan de Estudios — Compiladores II (Unidades I–V)</h4>
-                        <table class="lexical-table">
-                            <thead><tr><th>Unidad</th><th>Tema del Programa</th><th>Implementación Verificable en el IDE</th></tr></thead>
-                            <tbody>
-                                <tr><td><b>Unidad I</b></td><td>Análisis Semántico</td><td>AST anotado con atributos sintetizados (<code>[tipo, valor]</code>), chequeo/conversión de tipos, tipado fuerte Ruby, ámbito y Tabla de Símbolos con <code>loc</code>.</td></tr>
-                                <tr><td><b>Unidad II</b></td><td>Código Intermedio</td><td>TAC (3 direcciones), Cuádruplos, Tríplos, Notación Polaca, Código P, Corto Circuito y <em>Backpatching</em> (<code>makelist</code>/<code>backpatch</code>).</td></tr>
-                                <tr><td><b>Unidad III</b></td><td>Ambientes de Ejecución</td><td>Memoria estática (<code>dMem</code>), Pila de Registros de Activación (<code>factorial(4)</code>), Montículo (Heap) y Recolección de Basura <em>Mark &amp; Sweep</em>.</td></tr>
-                                <tr><td><b>Unidad IV</b></td><td>Generación y Optimización</td><td>Bloques Básicos, CFG, Detección de Ciclos, Plegado de constantes, CSE, Fuerza, Mirilla, Código Muerto, Reensamblado y Código Objeto <code>.tm</code>.</td></tr>
-                                <tr><td><b>Unidad V</b></td><td>Lenguajes de Programación</td><td>Compilación multiparadigma real en WebAssembly (C, TINY, Python, Ruby, HTML) y ejecución en Máquina Virtual TM.</td></tr>
-                            </tbody>
-                        </table>
-                    </div>
-                `;
-            }
         } else if (fase === 'ejecucion' && panelActivo) {
             if (res && res.mode === 'html') {
                 panelActivo.innerHTML = `
