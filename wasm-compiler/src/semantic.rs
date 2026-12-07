@@ -34,7 +34,7 @@ impl TipoDato {
     fn from_str(s: &str) -> Self {
         match s.trim().to_lowercase().as_str() {
             "int" | "entero" => TipoDato::Int,
-            "float" | "real" | "decimal" => TipoDato::Float,
+            "float" | "real" | "double" | "decimal" => TipoDato::Float,
             "bool" | "booleano" => TipoDato::Bool,
             "string" | "cadena" => TipoDato::String,
             "char" | "caracter" | "carácter" => TipoDato::Char,
@@ -95,15 +95,58 @@ fn formatear_resultado(res: f64, tipo_res: &TipoDato) -> String {
     if *tipo_res == TipoDato::Int {
         (res as i64).to_string()
     } else if *tipo_res == TipoDato::Float {
-        if res.fract() == 0.0 {
+        if !res.is_finite() {
+            res.to_string()
+        } else if res.fract() == 0.0 && res.abs() < 9e15 {
             format!("{}.0", res as i64)
         } else {
-            let rounded = (res * 10000.0).round() / 10000.0;
-            format!("{}", rounded)
+            let rounded = (res * 1_000_000.0).round() / 1_000_000.0;
+            if rounded == 0.0 && res != 0.0 {
+                format!("{}", res)
+            } else if rounded.fract() == 0.0 && rounded.abs() < 9e15 {
+                format!("{}.0", rounded as i64)
+            } else {
+                format!("{}", rounded)
+            }
         }
     } else {
         res.to_string()
     }
+}
+
+fn envolver_coercion_int_a_float(nodo_hijo: AstNode, val_int: &str, linea: usize) -> AstNode {
+    let val_prom = if let Some(n) = evaluar_a_numero(val_int) {
+        formatear_resultado(n, &TipoDato::Float)
+    } else {
+        val_int.to_string()
+    };
+    AstNode {
+        name: formatear_etiqueta(
+            "Coerción implícita (int → float)",
+            Some("float"),
+            Some(&val_prom),
+        ),
+        linea,
+        children: Some(vec![nodo_hijo]),
+    }
+}
+
+fn extraer_op_desde_nombre(name: &str, prefijo_dos_puntos: &str, default_op: &str) -> String {
+    if name.starts_with(prefijo_dos_puntos) {
+        return name.replacen(prefijo_dos_puntos, "", 1).trim().to_string();
+    }
+    if let Some(start) = name.find('(') {
+        if let Some(end) = name.find(')') {
+            return name[start + 1..end].trim().to_string();
+        }
+    }
+    if let Some((_, rhs)) = name.split_once(':') {
+        let op = rhs.trim();
+        if !op.is_empty() {
+            return op.to_string();
+        }
+    }
+    default_op.to_string()
 }
 
 struct AnalizadorSemantico {
@@ -127,6 +170,42 @@ impl AnalizadorSemantico {
         if !self.errores.iter().any(|e| e.linea == linea && e.msg == msg) {
             self.output.push_str(&format!("Error Semántico (Línea {}): {}\n", linea, msg));
             self.errores.push(SemanticError { linea, var, msg });
+        }
+    }
+
+    fn invalidar_vars_modificadas(&mut self, nodo: &AstNode) {
+        let name = &nodo.name;
+        if name.starts_with("Asignación:") {
+            let v = name.replacen("Asignación:", "", 1).trim().to_string();
+            if let Some(s) = self.declaradas.get_mut(&v) {
+                s.valor = "dinámico".to_string();
+            }
+        } else if name.starts_with("Asignación")
+            || name.starts_with("Asignacion")
+            || name.starts_with("Incremento")
+            || name.starts_with("Decremento")
+            || name.starts_with("Entrada")
+            || name.starts_with("Sentencia IN")
+        {
+            if let Some(ch) = &nodo.children {
+                for c in ch {
+                    if c.name.starts_with("Variable:")
+                        || c.name.starts_with("Destino:")
+                        || c.name.starts_with("Destino (float):")
+                        || c.name.starts_with("ID:")
+                    {
+                        let v = c.name.split(':').nth(1).unwrap_or("").trim().to_string();
+                        if let Some(s) = self.declaradas.get_mut(&v) {
+                            s.valor = "dinámico".to_string();
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(ch) = &nodo.children {
+            for c in ch {
+                self.invalidar_vars_modificadas(c);
+            }
         }
     }
 
@@ -215,27 +294,32 @@ impl AnalizadorSemantico {
             let mut op_inc_dec = String::new();
             let mut nodo_expr_opt = None;
 
-            for c in hijos_raw {
-                if c.name.starts_with("Destino:") || c.name.starts_with("Variable:") {
-                    var_destino = if c.name.starts_with("Destino:") {
-                        c.name.replacen("Destino:", "", 1).trim().to_string()
+            if name.starts_with("Asignación:") {
+                var_destino = name.replacen("Asignación:", "", 1).trim().to_string();
+                nodo_expr_opt = hijos_raw.first();
+            } else {
+                for c in hijos_raw {
+                    if c.name.starts_with("Destino:") || c.name.starts_with("Variable:") {
+                        var_destino = if c.name.starts_with("Destino:") {
+                            c.name.replacen("Destino:", "", 1).trim().to_string()
+                        } else {
+                            c.name.replacen("Variable:", "", 1).trim().to_string()
+                        };
+                        if c.linea > 0 { linea_dest = c.linea; }
+                    } else if c.name.starts_with("Operacion:") || c.name.starts_with("Incremento") || c.name.starts_with("Decremento") {
+                        es_inc_dec = true;
+                        if c.name.contains("++") { op_inc_dec = "++".to_string(); }
+                        else if c.name.contains("--") { op_inc_dec = "--".to_string(); }
                     } else {
-                        c.name.replacen("Variable:", "", 1).trim().to_string()
-                    };
-                    if c.linea > 0 { linea_dest = c.linea; }
-                } else if c.name.starts_with("Operacion:") || c.name.starts_with("Incremento") || c.name.starts_with("Decremento") {
-                    es_inc_dec = true;
-                    if c.name.contains("++") { op_inc_dec = "++".to_string(); }
-                    else if c.name.contains("--") { op_inc_dec = "--".to_string(); }
-                } else {
-                    if c.name == "Valor" {
-                        if let Some(ch) = &c.children {
-                            if let Some(first_sub) = ch.first() {
-                                nodo_expr_opt = Some(first_sub);
+                        if c.name == "Valor" {
+                            if let Some(ch) = &c.children {
+                                if let Some(first_sub) = ch.first() {
+                                    nodo_expr_opt = Some(first_sub);
+                                }
                             }
+                        } else {
+                            nodo_expr_opt = Some(c);
                         }
-                    } else {
-                        nodo_expr_opt = Some(c);
                     }
                 }
             }
@@ -326,14 +410,15 @@ impl AnalizadorSemantico {
                     "null".to_string(),
                 )
             };
-            hijos_anotados.push(expr_node);
 
             let parent_name: String;
             let final_tipo: TipoDato;
+            let mut final_val = val_expr.clone();
 
             if let Some(sim) = &sim_opt {
                 if tipo_expr != TipoDato::Error && tipo_expr != TipoDato::Desconocido {
                     if sim.tipo == tipo_expr {
+                        hijos_anotados.push(expr_node);
                         final_tipo = sim.tipo.clone();
                         parent_name = format!("Asignación  [tipo: {}, valor: {}]", final_tipo.as_str(), val_expr);
                         if let Some(s) = self.declaradas.get_mut(&var_destino) {
@@ -343,12 +428,15 @@ impl AnalizadorSemantico {
                             first.name = format!("Destino: {}  [tipo: {}, valor: {}]", var_destino, sim.tipo.as_str(), val_expr);
                         }
                     } else if sim.tipo == TipoDato::Float && tipo_expr == TipoDato::Int {
-                        final_tipo = TipoDato::Float;
+                        // Louden §6.4.5: Coerción implícita de ensanchamiento (int -> float)
                         let val_prom = if let Some(n) = evaluar_a_numero(&val_expr) {
-                            format!("{}.0", n as i64)
+                            formatear_resultado(n, &TipoDato::Float)
                         } else {
                             val_expr.clone()
                         };
+                        hijos_anotados.push(envolver_coercion_int_a_float(expr_node, &val_expr, linea));
+                        final_tipo = TipoDato::Float;
+                        final_val = val_prom.clone();
                         parent_name = format!("Asignación  [tipo: float, valor: {}]", val_prom);
                         if let Some(s) = self.declaradas.get_mut(&var_destino) {
                             s.valor = val_prom.clone();
@@ -357,6 +445,7 @@ impl AnalizadorSemantico {
                             first.name = format!("Destino: {}  [tipo: float, valor: {}]", var_destino, val_prom);
                         }
                     } else if sim.tipo == TipoDato::Int && tipo_expr == TipoDato::Float {
+                        hijos_anotados.push(expr_node);
                         let msg = format!("Incompatibilidad de tipos: No se puede asignar un valor 'float' a la variable entera '{}'", var_destino);
                         self.registrar_error(linea, msg, var_destino.clone());
                         final_tipo = TipoDato::Error;
@@ -365,16 +454,19 @@ impl AnalizadorSemantico {
                             first.name = format!("Destino: {}  [tipo: int, valor: {}]", var_destino, val_expr);
                         }
                     } else {
+                        hijos_anotados.push(expr_node);
                         let msg = format!("Incompatibilidad de tipos: No se puede asignar tipo '{}' a variable '{}' de tipo '{}'", tipo_expr.as_str(), var_destino, sim.tipo.as_str());
                         self.registrar_error(linea, msg, var_destino.clone());
                         final_tipo = TipoDato::Error;
                         parent_name = format!("Asignación  [ERROR: Incompatibilidad {} = {}]  [tipo: error, valor: {}]", sim.tipo.as_str(), tipo_expr.as_str(), val_expr);
                     }
                 } else {
+                    hijos_anotados.push(expr_node);
                     final_tipo = TipoDato::Error;
                     parent_name = format!("Asignación  [tipo: error, valor: {}]", val_expr);
                 }
             } else {
+                hijos_anotados.push(expr_node);
                 final_tipo = TipoDato::Error;
                 parent_name = format!("Asignación  [tipo: error, valor: {}]", val_expr);
             }
@@ -386,7 +478,7 @@ impl AnalizadorSemantico {
                     children: Some(hijos_anotados),
                 },
                 final_tipo,
-                val_expr,
+                final_val,
             );
         }
 
@@ -492,19 +584,8 @@ impl AnalizadorSemantico {
         // 4. Operaciones Aritméticas (+, -, *, /, %, ^)
         // -------------------------------------------------------------
         if name.starts_with("Op_Aritmetico:") || name.starts_with("Operación Aditiva") || name.starts_with("Operación Multiplicativa") || name.starts_with("Potencia") {
-            let op = if name.starts_with("Op_Aritmetico:") {
-                name.replacen("Op_Aritmetico:", "", 1).trim().to_string()
-            } else if let Some(start) = name.find('(') {
-                if let Some(end) = name.find(')') {
-                    name[start + 1..end].trim().to_string()
-                } else {
-                    "+".to_string()
-                }
-            } else if name.starts_with("Potencia") {
-                "^".to_string()
-            } else {
-                "+".to_string()
-            };
+            let default_op = if name.starts_with("Potencia") { "^" } else { "+" };
+            let op = extraer_op_desde_nombre(name, "Op_Aritmetico:", default_op);
 
             let mut hijos_a_procesar = Vec::new();
             if hijos_raw.len() == 2 && (hijos_raw[0].name == "Izq" || hijos_raw[0].name == "Base") && (hijos_raw[1].name == "Der" || hijos_raw[1].name == "Exponente") {
@@ -535,23 +616,23 @@ impl AnalizadorSemantico {
             let mut val_res = "null".to_string();
 
             if hijos_anotados.len() == 2 {
-                let t1 = &tipos_hijos[0];
-                let t2 = &tipos_hijos[1];
+                let t1 = tipos_hijos[0].clone();
+                let t2 = tipos_hijos[1].clone();
                 let v1_num = evaluar_a_numero(&vals_hijos[0]);
                 let v2_num = evaluar_a_numero(&vals_hijos[1]);
 
-                if op == "/" && v2_num == Some(0.0) {
-                    self.registrar_error(linea, "División entre cero detectada en tiempo de compilación".to_string(), "/".to_string());
+                if (op == "/" || op == "%") && v2_num == Some(0.0) {
+                    self.registrar_error(linea, "División entre cero detectada en tiempo de compilación".to_string(), op.clone());
                 }
 
-                if *t1 == TipoDato::Error || *t2 == TipoDato::Error {
+                if t1 == TipoDato::Error || t2 == TipoDato::Error {
                     tipo_res = TipoDato::Error;
-                } else if *t1 == TipoDato::String || *t1 == TipoDato::Bool || *t2 == TipoDato::String || *t2 == TipoDato::Bool {
+                } else if t1 == TipoDato::String || t1 == TipoDato::Bool || t2 == TipoDato::String || t2 == TipoDato::Bool {
                     let msg = format!("Operador aritmético '{}' no es válido para operandos de tipo '{}' y '{}'", op, t1.as_str(), t2.as_str());
                     self.registrar_error(linea, msg, op.clone());
                     tipo_res = TipoDato::Error;
                 } else if op == "%" {
-                    if *t1 == TipoDato::Int && *t2 == TipoDato::Int {
+                    if t1 == TipoDato::Int && t2 == TipoDato::Int {
                         tipo_res = TipoDato::Int;
                         if let (Some(n1), Some(n2)) = (v1_num, v2_num) {
                             if n2 != 0.0 {
@@ -561,11 +642,20 @@ impl AnalizadorSemantico {
                     } else {
                         let msg = format!("Operador módulo '%' requiere operandos enteros, no '{}' y '{}'", t1.as_str(), t2.as_str());
                         self.registrar_error(linea, msg, "%".to_string());
-                        tipo_res = TipoDato::Int;
+                        tipo_res = TipoDato::Error;
                     }
                 } else {
-                    if *t1 == TipoDato::Float || *t2 == TipoDato::Float {
+                    // Louden §6.4.5: Sobrecarga aritmética y coerción implícita int -> float
+                    if t1 == TipoDato::Float || t2 == TipoDato::Float {
                         tipo_res = TipoDato::Float;
+                        if t1 == TipoDato::Int {
+                            let orig = hijos_anotados[0].clone();
+                            hijos_anotados[0] = envolver_coercion_int_a_float(orig, &vals_hijos[0], linea);
+                        }
+                        if t2 == TipoDato::Int {
+                            let orig = hijos_anotados[1].clone();
+                            hijos_anotados[1] = envolver_coercion_int_a_float(orig, &vals_hijos[1], linea);
+                        }
                     } else {
                         tipo_res = TipoDato::Int;
                     }
@@ -610,17 +700,7 @@ impl AnalizadorSemantico {
         // 5. Operaciones Relacionales (<, >, <=, >=, ==, !=)
         // -------------------------------------------------------------
         if name.starts_with("Op_Relacional:") || name.starts_with("Operación Relacional") {
-            let op = if name.starts_with("Op_Relacional:") {
-                name.replacen("Op_Relacional:", "", 1).trim().to_string()
-            } else if let Some(start) = name.find('(') {
-                if let Some(end) = name.find(')') {
-                    name[start + 1..end].trim().to_string()
-                } else {
-                    "<".to_string()
-                }
-            } else {
-                "<".to_string()
-            };
+            let op = extraer_op_desde_nombre(name, "Op_Relacional:", "<");
 
             let mut hijos_a_procesar = Vec::new();
             if hijos_raw.len() == 2 && hijos_raw[0].name == "Izq" && hijos_raw[1].name == "Der" {
@@ -647,37 +727,66 @@ impl AnalizadorSemantico {
                 hijos_anotados.push(h_node);
             }
 
+            let mut tipo_res = TipoDato::Bool;
             let mut val_res = "null".to_string();
 
             if hijos_anotados.len() == 2 {
-                let t1 = &tipos_hijos[0];
-                let t2 = &tipos_hijos[1];
-                if *t1 != TipoDato::Error && *t2 != TipoDato::Error {
-                    if t1.es_numerico() != t2.es_numerico() {
-                        let msg = format!("Comparación relacional '{}' entre tipos incompatibles ('{}' y '{}')", op, t1.as_str(), t2.as_str());
-                        self.registrar_error(linea, msg, op.clone());
-                    }
+                let t1 = tipos_hijos[0].clone();
+                let t2 = tipos_hijos[1].clone();
+                let es_orden = matches!(op.as_str(), "<" | ">" | "<=" | ">=");
+                if t1 == TipoDato::Error || t2 == TipoDato::Error {
+                    tipo_res = TipoDato::Error;
+                } else if es_orden && (!t1.es_numerico() || !t2.es_numerico()) {
+                    let msg = format!(
+                        "Operador relacional de orden '{}' requiere operandos numéricos, se encontró '{}' y '{}'",
+                        op, t1.as_str(), t2.as_str()
+                    );
+                    self.registrar_error(linea, msg, op.clone());
+                    tipo_res = TipoDato::Error;
+                } else if !es_orden && !(t1.es_numerico() && t2.es_numerico()) && t1 != t2 {
+                    let msg = format!(
+                        "Comparación relacional '{}' entre tipos incompatibles ('{}' y '{}')",
+                        op, t1.as_str(), t2.as_str()
+                    );
+                    self.registrar_error(linea, msg, op.clone());
+                    tipo_res = TipoDato::Error;
+                } else if t1 == TipoDato::Float && t2 == TipoDato::Int {
+                    let orig = hijos_anotados[1].clone();
+                    hijos_anotados[1] = envolver_coercion_int_a_float(orig, &vals_hijos[1], linea);
+                } else if t1 == TipoDato::Int && t2 == TipoDato::Float {
+                    let orig = hijos_anotados[0].clone();
+                    hijos_anotados[0] = envolver_coercion_int_a_float(orig, &vals_hijos[0], linea);
                 }
-                let v1_num = evaluar_a_numero(&vals_hijos[0]);
-                let v2_num = evaluar_a_numero(&vals_hijos[1]);
 
-                if let (Some(n1), Some(n2)) = (v1_num, v2_num) {
-                    let b_val = match op.as_str() {
-                        "<" => n1 < n2,
-                        ">" => n1 > n2,
-                        "<=" => n1 <= n2,
-                        ">=" => n1 >= n2,
-                        "==" => n1 == n2,
-                        "!=" => n1 != n2,
-                        _ => false,
-                    };
-                    val_res = if b_val { "true".to_string() } else { "false".to_string() };
+                if tipo_res != TipoDato::Error {
+                    let v1_num = evaluar_a_numero(&vals_hijos[0]);
+                    let v2_num = evaluar_a_numero(&vals_hijos[1]);
+
+                    if let (Some(n1), Some(n2)) = (v1_num, v2_num) {
+                        let b_val = match op.as_str() {
+                            "<" => n1 < n2,
+                            ">" => n1 > n2,
+                            "<=" => n1 <= n2,
+                            ">=" => n1 >= n2,
+                            "==" => n1 == n2,
+                            "!=" => n1 != n2,
+                            _ => false,
+                        };
+                        val_res = if b_val { "true".to_string() } else { "false".to_string() };
+                    } else if !es_orden && t1 == TipoDato::Bool && t2 == TipoDato::Bool {
+                        let b1 = vals_hijos[0].to_lowercase();
+                        let b2 = vals_hijos[1].to_lowercase();
+                        if (b1 == "true" || b1 == "false") && (b2 == "true" || b2 == "false") {
+                            let eq = b1 == b2;
+                            val_res = if (op == "==") == eq { "true".to_string() } else { "false".to_string() };
+                        }
+                    }
                 }
             }
 
             let node_name = formatear_etiqueta(
                 &format!("Operador Relacional: {}", op),
-                Some("bool"),
+                Some(tipo_res.as_str()),
                 Some(&val_res),
             );
 
@@ -687,7 +796,7 @@ impl AnalizadorSemantico {
                     linea,
                     children: Some(hijos_anotados),
                 },
-                TipoDato::Bool,
+                tipo_res,
                 val_res,
             );
         }
@@ -696,17 +805,7 @@ impl AnalizadorSemantico {
         // 6. Operaciones Lógicas (&&, ||, !)
         // -------------------------------------------------------------
         if name.starts_with("Op_Logica:") || name.starts_with("Op Lógico") {
-            let op = if name.starts_with("Op_Logica:") {
-                name.replacen("Op_Logica:", "", 1).trim().to_string()
-            } else if let Some(start) = name.find('(') {
-                if let Some(end) = name.find(')') {
-                    name[start + 1..end].trim().to_string()
-                } else {
-                    "&&".to_string()
-                }
-            } else {
-                "&&".to_string()
-            };
+            let op = extraer_op_desde_nombre(name, "Op_Logica:", "&&");
 
             let mut hijos_a_procesar = Vec::new();
             if hijos_raw.len() == 2 && hijos_raw[0].name == "Izq" && hijos_raw[1].name == "Der" {
@@ -870,17 +969,127 @@ impl AnalizadorSemantico {
             );
         }
 
+        // -------------------------------------------------------------
+        // 9.5 Conversiones explícitas: (float)expr, (int)expr, float(expr)
+        // -------------------------------------------------------------
+        if name.starts_with("Conversión (") {
+            let target = if name.contains("int") {
+                TipoDato::Int
+            } else {
+                TipoDato::Float
+            };
+            let (h_node, h_tipo, h_val) = if let Some(first_sub) = hijos_raw.first() {
+                self.procesar_nodo(first_sub)
+            } else {
+                (
+                    AstNode { name: "Expresión Vacía".to_string(), linea, children: None },
+                    TipoDato::Error,
+                    "null".to_string(),
+                )
+            };
+
+            if h_tipo != TipoDato::Error && !h_tipo.es_numerico() {
+                let msg = format!(
+                    "Conversión explícita a '{}' requiere un operando numérico, se encontró '{}'",
+                    target.as_str(),
+                    h_tipo.as_str()
+                );
+                self.registrar_error(linea, msg, target.as_str().to_string());
+                return (
+                    AstNode {
+                        name: format!(
+                            "Conversión explícita ({})  [ERROR: Tipo incompatible]  [tipo: error, valor: null]",
+                            target.as_str()
+                        ),
+                        linea,
+                        children: Some(vec![h_node]),
+                    },
+                    TipoDato::Error,
+                    "null".to_string(),
+                );
+            }
+
+            let val_res = if let Some(n) = evaluar_a_numero(&h_val) {
+                if target == TipoDato::Int {
+                    formatear_resultado(n.trunc(), &TipoDato::Int)
+                } else {
+                    formatear_resultado(n, &TipoDato::Float)
+                }
+            } else {
+                "dinámico".to_string()
+            };
+
+            let label = formatear_etiqueta(
+                &format!("Conversión explícita ({} → {})", h_tipo.as_str(), target.as_str()),
+                Some(target.as_str()),
+                Some(&val_res),
+            );
+            return (
+                AstNode {
+                    name: label,
+                    linea,
+                    children: Some(vec![h_node]),
+                },
+                target,
+                val_res,
+            );
+        }
+
         if name.starts_with("Signo_Unario:") || name.starts_with("Op Unaria") {
-            let op = if name.contains('-') { "-" } else { "+" };
+            let op = if name.contains('!') {
+                "!"
+            } else if name.contains("++") {
+                "++"
+            } else if name.contains("--") {
+                "--"
+            } else if name.contains('-') {
+                "-"
+            } else {
+                "+"
+            };
             let (h_node, h_tipo, h_val) = if let Some(first_sub) = hijos_raw.first() {
                 self.procesar_nodo(first_sub)
             } else {
                 (AstNode { name: "Exp".to_string(), linea, children: None }, TipoDato::Int, "null".to_string())
             };
 
+            if op == "!" {
+                if h_tipo != TipoDato::Bool && h_tipo != TipoDato::Error {
+                    let msg = format!("Operador lógico '!' requiere expresión booleana, se encontró '{}'", h_tipo.as_str());
+                    self.registrar_error(linea, msg, "!".to_string());
+                }
+                let val_res = match h_val.to_lowercase().as_str() {
+                    "true" => "false".to_string(),
+                    "false" => "true".to_string(),
+                    _ => "null".to_string(),
+                };
+                let node_name = formatear_etiqueta("Operador Lógico: !", Some("bool"), Some(&val_res));
+                return (
+                    AstNode { name: node_name, linea, children: Some(vec![h_node]) },
+                    TipoDato::Bool,
+                    val_res,
+                );
+            }
+
+            if h_tipo != TipoDato::Error && !h_tipo.es_numerico() {
+                let msg = format!("Operador unario '{}' solo es válido para tipos numéricos (no para '{}')", op, h_tipo.as_str());
+                self.registrar_error(linea, msg, op.to_string());
+                let node_name = formatear_etiqueta(&format!("Signo Unario: {}", op), Some("error"), Some("null"));
+                return (
+                    AstNode { name: node_name, linea, children: Some(vec![h_node]) },
+                    TipoDato::Error,
+                    "null".to_string(),
+                );
+            }
+
             let mut val_res = "null".to_string();
             if let Some(n) = evaluar_a_numero(&h_val) {
-                let n_u = if op == "-" { -n } else { n };
+                let n_u = match op {
+                    "-" => -n,
+                    "++" => n + 1.0,
+                    "--" => n - 1.0,
+                    _ => n,
+                };
                 val_res = formatear_resultado(n_u, &h_tipo);
             }
 
@@ -909,6 +1118,7 @@ impl AnalizadorSemantico {
             || name.starts_with("Ciclo_DO") || name.starts_with("Ciclo DO")
             || name.starts_with("Bucle DO-")
         {
+            let es_bucle = name.contains("WHILE") || name.contains("DO");
             let etiqueta = if name.contains("WHILE") && !name.contains("DO") {
                 "Ciclo WHILE"
             } else if name.contains("DO") {
@@ -917,10 +1127,64 @@ impl AnalizadorSemantico {
                 "Sentencia IF"
             };
 
+            // En bucles, cualquier variable modificada en el cuerpo tiene valor dinámico en cada iteración
+            if es_bucle {
+                self.invalidar_vars_modificadas(nodo);
+            }
+
+            // Snapshot previo de valores para aislar Bloque THEN vs Bloque ELSE en Sentencia IF
+            let snapshot_pre_if: HashMap<String, String> = if !es_bucle {
+                self.declaradas
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.valor.clone()))
+                    .collect()
+            } else {
+                HashMap::new()
+            };
+
             let mut hijos_anotados = Vec::new();
+            let mut cond_es_dinamica = false;
             for h in hijos_raw {
-                let (h_proc, _, _) = self.procesar_nodo(h);
-                hijos_anotados.push(h_proc);
+                if h.name == "Condición" {
+                    let mut cond_ch = Vec::new();
+                    if let Some(gc) = &h.children {
+                        for ce in gc {
+                            let (an, ct, cv) = self.procesar_nodo(ce);
+                            if cv != "true" && cv != "false" {
+                                cond_es_dinamica = true;
+                            }
+                            if ct != TipoDato::Bool && ct != TipoDato::Error && ct != TipoDato::Desconocido {
+                                let msg = format!(
+                                    "La condición de '{}' requiere una expresión booleana, se encontró '{}'",
+                                    etiqueta,
+                                    ct.as_str()
+                                );
+                                self.registrar_error(if h.linea > 0 { h.linea } else { linea }, msg, etiqueta.to_string());
+                            }
+                            cond_ch.push(an);
+                        }
+                    }
+                    hijos_anotados.push(AstNode {
+                        name: h.name.clone(),
+                        linea: h.linea,
+                        children: Some(cond_ch),
+                    });
+                } else {
+                    if !es_bucle && h.name == "Bloque ELSE" {
+                        // Restaurar valores previos al IF para que asignaciones en THEN no contaminen ELSE
+                        for (k, val_prev) in &snapshot_pre_if {
+                            if let Some(sim) = self.declaradas.get_mut(k) {
+                                sim.valor = val_prev.clone();
+                            }
+                        }
+                    }
+                    let (h_proc, _, _) = self.procesar_nodo(h);
+                    hijos_anotados.push(h_proc);
+                }
+            }
+
+            if es_bucle || cond_es_dinamica {
+                self.invalidar_vars_modificadas(nodo);
             }
 
             return (
@@ -935,17 +1199,43 @@ impl AnalizadorSemantico {
         }
 
         // -------------------------------------------------------------
+        // 10.5 Bucle FOR con ámbito léxico para declaraciones del encabezado (for (int i = ...))
+        // -------------------------------------------------------------
+        if name == "Bucle FOR" {
+            let vars_previas: std::collections::HashSet<String> =
+                self.declaradas.keys().cloned().collect();
+            let mut hijos_anotados = Vec::new();
+            for h in hijos_raw {
+                let (h_proc, _, _) = self.procesar_nodo(h);
+                hijos_anotados.push(h_proc);
+            }
+            // Retirar variables declaradas localmente dentro del encabezado del FOR (C99 / Louden §6.3)
+            self.declaradas.retain(|k, _| vars_previas.contains(k));
+            return (
+                AstNode {
+                    name: name.clone(),
+                    linea,
+                    children: if hijos_anotados.is_empty() { None } else { Some(hijos_anotados) },
+                },
+                TipoDato::Desconocido,
+                "null".to_string(),
+            );
+        }
+
+        // -------------------------------------------------------------
         // 11. Entrada y Salida: CIN y COUT
         // -------------------------------------------------------------
         if name.starts_with("Entrada_CIN") || name.starts_with("Entrada (cin)") || name.starts_with("Sentencia IN") {
             let mut hijos_anotados = Vec::new();
             for h in hijos_raw {
-                if h.name.starts_with("Variable:") || h.name.starts_with("Destino:") || h.name.starts_with("ID:") {
+                if h.name.starts_with("Variable:") || h.name.starts_with("Destino:") || h.name.starts_with("Destino (float):") || h.name.starts_with("ID:") {
                     let var_name = h.name.split(':').nth(1).unwrap_or("").trim().to_string();
                     let h_linea = if h.linea > 0 { h.linea } else { linea };
-                    if let Some(sim) = self.declaradas.get(&var_name) {
+                    if let Some(sim) = self.declaradas.get_mut(&var_name) {
+                        sim.valor = "dinámico".to_string();
+                        let tipo_str = sim.tipo.as_str();
                         hijos_anotados.push(AstNode {
-                            name: format!("Variable: {}  [tipo: {}, valor: dinámico]", var_name, sim.tipo.as_str()),
+                            name: format!("Variable: {}  [tipo: {}, valor: dinámico]", var_name, tipo_str),
                             linea: h_linea,
                             children: None,
                         });
@@ -1096,6 +1386,7 @@ pub fn analizar_con_ast_lenguaje(
 #[derive(Clone, Debug, PartialEq)]
 enum TipoTiny {
     Integer,
+    Float,
     Boolean,
     Void,
     Error,
@@ -1105,33 +1396,42 @@ impl TipoTiny {
     fn as_str(&self) -> &'static str {
         match self {
             TipoTiny::Integer => "Integer",
+            TipoTiny::Float => "Float",
             TipoTiny::Boolean => "Boolean",
             TipoTiny::Void => "Void",
             TipoTiny::Error => "Error",
         }
     }
+
+    fn es_numerico(&self) -> bool {
+        matches!(self, TipoTiny::Integer | TipoTiny::Float)
+    }
 }
 
 fn analizar_tiny(ast_root: Option<&AstNode>) -> SemanticResult {
     let mut errores: Vec<SemanticError> = Vec::new();
-    let mut output = String::from("--- ANÁLISIS SEMÁNTICO (TINY - Reglas de Louden) ---\n\n");
-    let mut tabla: HashMap<String, usize> = HashMap::new();
+    let mut output = String::from("--- ANÁLISIS SEMÁNTICO (TINY - Reglas de Louden + Extensión Float) ---\n\n");
+    let mut tabla: HashMap<String, (usize, TipoTiny)> = HashMap::new();
     let mut next_loc = 0usize;
 
-    fn registrar_id(tabla: &mut HashMap<String, usize>, next_loc: &mut usize, id: &str) -> usize {
-        if let Some(&loc) = tabla.get(id) {
-            loc
+    fn registrar_id(
+        tabla: &mut HashMap<String, (usize, TipoTiny)>,
+        next_loc: &mut usize,
+        id: &str,
+    ) -> (usize, TipoTiny) {
+        if let Some((loc, tp)) = tabla.get(id) {
+            (*loc, tp.clone())
         } else {
             let l = *next_loc;
             *next_loc += 1;
-            tabla.insert(id.to_string(), l);
-            l
+            tabla.insert(id.to_string(), (l, TipoTiny::Integer));
+            (l, TipoTiny::Integer)
         }
     }
 
     fn visitar(
         nodo: &AstNode,
-        tabla: &mut HashMap<String, usize>,
+        tabla: &mut HashMap<String, (usize, TipoTiny)>,
         next_loc: &mut usize,
         errores: &mut Vec<SemanticError>,
     ) -> (AstNode, TipoTiny) {
@@ -1139,26 +1439,61 @@ fn analizar_tiny(ast_root: Option<&AstNode>) -> SemanticResult {
         let linea = nodo.linea;
 
         if name.starts_with("Número:") {
+            let val_s = name.replacen("Número:", "", 1);
+            let tp = if val_s.contains('.') {
+                TipoTiny::Float
+            } else {
+                TipoTiny::Integer
+            };
             return (
                 AstNode {
-                    name: formatear_etiqueta(name, Some("Integer"), None),
+                    name: formatear_etiqueta(name, Some(tp.as_str()), None),
                     linea,
                     children: None,
                 },
-                TipoTiny::Integer,
+                tp,
             );
         }
 
         if name.starts_with("Identificador:") {
             let id = name.replacen("Identificador:", "", 1).trim().to_string();
-            let loc = registrar_id(tabla, next_loc, &id);
+            let (loc, tp) = registrar_id(tabla, next_loc, &id);
             return (
                 AstNode {
-                    name: format!("{}  [tipo: Integer, loc: {}]", name, loc),
+                    name: format!("{}  [tipo: {}, loc: {}]", name, tp.as_str(), loc),
                     linea,
                     children: None,
                 },
-                TipoTiny::Integer,
+                tp,
+            );
+        }
+
+        if name.starts_with("Op Unaria") {
+            let mut ch = Vec::new();
+            let mut t = TipoTiny::Integer;
+            if let Some(children) = &nodo.children {
+                if let Some(first) = children.first() {
+                    let (an, tp) = visitar(first, tabla, next_loc, errores);
+                    if !tp.es_numerico() && tp != TipoTiny::Error {
+                        errores.push(SemanticError {
+                            linea,
+                            var: name.clone(),
+                            msg: format!("Operador unario '{}' aplicado a tipo no numérico ({})", name, tp.as_str()),
+                        });
+                        t = TipoTiny::Error;
+                    } else {
+                        t = tp;
+                    }
+                    ch.push(an);
+                }
+            }
+            return (
+                AstNode {
+                    name: formatear_etiqueta(name, Some(t.as_str()), None),
+                    linea,
+                    children: Some(ch),
+                },
+                t,
             );
         }
 
@@ -1204,7 +1539,7 @@ fn analizar_tiny(ast_root: Option<&AstNode>) -> SemanticResult {
                 }
             }
 
-            let res_tipo = if t_izq != TipoTiny::Integer || t_der != TipoTiny::Integer {
+            let res_tipo = if !t_izq.es_numerico() || !t_der.es_numerico() {
                 if t_izq != TipoTiny::Error && t_der != TipoTiny::Error {
                     errores.push(SemanticError {
                         linea,
@@ -1213,10 +1548,40 @@ fn analizar_tiny(ast_root: Option<&AstNode>) -> SemanticResult {
                     });
                 }
                 TipoTiny::Error
-            } else if es_rel {
-                TipoTiny::Boolean
             } else {
-                TipoTiny::Integer
+                // Coerción implícita int -> float (Louden 6.4.5) si los operandos son mixtos
+                if t_izq == TipoTiny::Integer && t_der == TipoTiny::Float {
+                    if let Some(izq_slot) = ch_out.get_mut(0) {
+                        if let Some(gc) = &mut izq_slot.children {
+                            if let Some(orig) = gc.pop() {
+                                gc.push(AstNode {
+                                    name: "Coerción implícita (Integer → Float)  [tipo: Float]".to_string(),
+                                    linea,
+                                    children: Some(vec![orig]),
+                                });
+                            }
+                        }
+                    }
+                } else if t_izq == TipoTiny::Float && t_der == TipoTiny::Integer {
+                    if let Some(der_slot) = ch_out.get_mut(1) {
+                        if let Some(gc) = &mut der_slot.children {
+                            if let Some(orig) = gc.pop() {
+                                gc.push(AstNode {
+                                    name: "Coerción implícita (Integer → Float)  [tipo: Float]".to_string(),
+                                    linea,
+                                    children: Some(vec![orig]),
+                                });
+                            }
+                        }
+                    }
+                }
+                if es_rel {
+                    TipoTiny::Boolean
+                } else if t_izq == TipoTiny::Float || t_der == TipoTiny::Float {
+                    TipoTiny::Float
+                } else {
+                    TipoTiny::Integer
+                }
             };
 
             return (
@@ -1231,7 +1596,7 @@ fn analizar_tiny(ast_root: Option<&AstNode>) -> SemanticResult {
 
         if name.starts_with("Asignación:") {
             let id = name.replacen("Asignación:", "", 1).trim().to_string();
-            let loc = registrar_id(tabla, next_loc, &id);
+            let (loc, prev_tp) = registrar_id(tabla, next_loc, &id);
             let mut ch_out = Vec::new();
             let mut t_val = TipoTiny::Integer;
             if let Some(children) = &nodo.children {
@@ -1241,16 +1606,22 @@ fn analizar_tiny(ast_root: Option<&AstNode>) -> SemanticResult {
                     ch_out.push(an);
                 }
             }
-            if t_val != TipoTiny::Integer && t_val != TipoTiny::Error {
+            let final_var_tp = if !t_val.es_numerico() && t_val != TipoTiny::Error {
                 errores.push(SemanticError {
                     linea,
                     var: id.clone(),
                     msg: format!("Asignación de valor no entero ({}) a variable '{}'", t_val.as_str(), id),
                 });
-            }
+                prev_tp
+            } else if t_val == TipoTiny::Float {
+                tabla.insert(id.clone(), (loc, TipoTiny::Float));
+                TipoTiny::Float
+            } else {
+                prev_tp
+            };
             return (
                 AstNode {
-                    name: format!("{}  [tipo: Integer, loc: {}]", name, loc),
+                    name: format!("{}  [tipo: {}, loc: {}]", name, final_var_tp.as_str(), loc),
                     linea,
                     children: Some(ch_out),
                 },
@@ -1264,9 +1635,9 @@ fn analizar_tiny(ast_root: Option<&AstNode>) -> SemanticResult {
                 for c in children {
                     if c.name.starts_with("Destino:") {
                         let id = c.name.replacen("Destino:", "", 1).trim().to_string();
-                        let loc = registrar_id(tabla, next_loc, &id);
+                        let (loc, tp) = registrar_id(tabla, next_loc, &id);
                         ch_out.push(AstNode {
-                            name: format!("{}  [tipo: Integer, loc: {}]", c.name, loc),
+                            name: format!("{}  [tipo: {}, loc: {}]", c.name, tp.as_str(), loc),
                             linea: c.linea,
                             children: None,
                         });
@@ -1284,11 +1655,11 @@ fn analizar_tiny(ast_root: Option<&AstNode>) -> SemanticResult {
             if let Some(children) = &nodo.children {
                 if let Some(expr) = children.first() {
                     let (an, tp) = visitar(expr, tabla, next_loc, errores);
-                    if tp != TipoTiny::Integer && tp != TipoTiny::Error {
+                    if !tp.es_numerico() && tp != TipoTiny::Error {
                         errores.push(SemanticError {
                             linea,
                             var: "write".to_string(),
-                            msg: format!("'write' requiere una expresión Integer, se recibió {}", tp.as_str()),
+                            msg: format!("'write' requiere una expresión numérica (Integer/Float), se recibió {}", tp.as_str()),
                         });
                     }
                     ch_out.push(an);
@@ -1403,6 +1774,74 @@ fn analizar_python(ast_root: Option<&AstNode>) -> SemanticResult {
             });
             return (AstNode { name: formatear_etiqueta(name, Some(&t), None), linea, children: None }, t);
         }
+        if name.starts_with("Agrupación") {
+            let mut ch = Vec::new();
+            let mut tp = "any".to_string();
+            if let Some(children) = &nodo.children {
+                if let Some(f) = children.first() {
+                    let (an, t) = inferir_py(f, tabla, errores);
+                    tp = t;
+                    ch.push(an);
+                }
+            }
+            return (AstNode { name: formatear_etiqueta(name, Some(&tp), None), linea, children: Some(ch) }, tp);
+        }
+        if name.starts_with("Conversión (") {
+            let target = if name.contains("float") { "float" } else { "int" };
+            let mut ch = Vec::new();
+            if let Some(children) = &nodo.children {
+                if let Some(f) = children.first() {
+                    ch.push(inferir_py(f, tabla, errores).0);
+                }
+            }
+            return (AstNode { name: formatear_etiqueta(name, Some(target), None), linea, children: Some(ch) }, target.to_string());
+        }
+        if name.starts_with("Op Unaria") {
+            let mut ch = Vec::new();
+            let mut tp = "int".to_string();
+            if let Some(children) = &nodo.children {
+                if let Some(f) = children.first() {
+                    let (an, t) = inferir_py(f, tabla, errores);
+                    tp = if name.contains('!') { "bool".to_string() } else { t };
+                    ch.push(an);
+                }
+            }
+            return (AstNode { name: formatear_etiqueta(name, Some(&tp), None), linea, children: Some(ch) }, tp);
+        }
+        if name.starts_with("Operación ") || name.starts_with("Op Lógico") {
+            let mut ch_out = Vec::new();
+            let mut t_izq = "int".to_string();
+            let mut t_der = "int".to_string();
+            if let Some(children) = &nodo.children {
+                for c in children {
+                    if c.name == "Izq" || c.name == "Der" {
+                        let mut sub = Vec::new();
+                        if let Some(gc) = &c.children {
+                            if let Some(s) = gc.first() {
+                                let (an, tp) = inferir_py(s, tabla, errores);
+                                if c.name == "Izq" { t_izq = tp; } else { t_der = tp; }
+                                sub.push(an);
+                            }
+                        }
+                        ch_out.push(AstNode { name: c.name.clone(), linea: c.linea, children: Some(sub) });
+                    }
+                }
+            }
+            let res_tp = if name.starts_with("Operación Relacional") || name.starts_with("Op Lógico") {
+                "bool".to_string()
+            } else if name.contains("//") {
+                if t_izq == "float" || t_der == "float" { "float".to_string() } else { "int".to_string() }
+            } else if name.contains('/') {
+                "float".to_string()
+            } else if t_izq == "float" || t_der == "float" {
+                "float".to_string()
+            } else if t_izq == "str" && t_der == "str" && name.contains('+') {
+                "str".to_string()
+            } else {
+                "int".to_string()
+            };
+            return (AstNode { name: formatear_etiqueta(name, Some(&res_tp), None), linea, children: Some(ch_out) }, res_tp);
+        }
         if name.starts_with("Asignación:") {
             let id = name.replacen("Asignación:", "", 1).trim().to_string();
             let mut ch = Vec::new();
@@ -1421,7 +1860,11 @@ fn analizar_python(ast_root: Option<&AstNode>) -> SemanticResult {
             let mut ch = Vec::new();
             if let Some(children) = &nodo.children {
                 for c in children {
-                    if c.name.starts_with("Destino:") {
+                    if c.name.starts_with("Destino (float):") {
+                        let id = c.name.replacen("Destino (float):", "", 1).trim().to_string();
+                        tabla.insert(id, "float".to_string());
+                        ch.push(AstNode { name: formatear_etiqueta(&c.name, Some("float"), None), linea: c.linea, children: None });
+                    } else if c.name.starts_with("Destino:") {
                         let id = c.name.replacen("Destino:", "", 1).trim().to_string();
                         tabla.insert(id, "int".to_string());
                         ch.push(AstNode { name: formatear_etiqueta(&c.name, Some("int"), None), linea: c.linea, children: None });
@@ -2065,7 +2508,15 @@ fn analizar_ruby(ast_root: Option<&AstNode>) -> SemanticResult {
             let mut ch_out = Vec::new();
             if let Some(children) = &nodo.children {
                 for c in children {
-                    if c.name.starts_with("Destino:") {
+                    if c.name.starts_with("Destino (float):") {
+                        let id = c.name.replacen("Destino (float):", "", 1).trim().to_string();
+                        tabla.insert(id, ("Float".to_string(), Some("dinámico".to_string())));
+                        ch_out.push(AstNode {
+                            name: formatear_etiqueta(&c.name, Some("Float"), Some("gets.to_f")),
+                            linea: c.linea,
+                            children: None,
+                        });
+                    } else if c.name.starts_with("Destino:") {
                         let id = c.name.replacen("Destino:", "", 1).trim().to_string();
                         tabla.insert(id, ("Integer".to_string(), Some("dinámico".to_string())));
                         ch_out.push(AstNode {

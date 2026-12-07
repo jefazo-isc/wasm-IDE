@@ -173,7 +173,7 @@ const SemanticAnalyzer = {
         const normalizarTipo = (tipo) => {
             const s = String(tipo || '').trim().toLowerCase();
             if (s === "int" || s === "entero") return "int";
-            if (s === "float" || s === "real" || s === "decimal") return "float";
+            if (s === "float" || s === "real" || s === "double" || s === "decimal") return "float";
             if (s === "bool" || s === "booleano") return "bool";
             if (s === "string" || s === "cadena") return "string";
             if (s === "char" || s === "caracter" || s === "carácter") return "char";
@@ -273,8 +273,7 @@ const SemanticAnalyzer = {
                     } else {
                         // Expresión en el lado derecho
                         const nodoExpr = (hName === "Valor" && hijo.children && hijo.children[0]) ? hijo.children[0] : hijo;
-                        const nodo_expr_anotado = procesarNodo(nodoExpr);
-                        nodo_anotado.agregar_hijo(nodo_expr_anotado);
+                        let nodo_expr_anotado = procesarNodo(nodoExpr);
 
                         const tipo_expr = nodo_expr_anotado ? nodo_expr_anotado.tipo_dato : null;
                         const val_expr = (nodo_expr_anotado && nodo_expr_anotado.valor !== undefined && nodo_expr_anotado.valor !== null) ? nodo_expr_anotado.valor : "null";
@@ -282,33 +281,41 @@ const SemanticAnalyzer = {
                         if (sim_destino && tipo_expr && tipo_expr !== "error") {
                             const tipo_dest = sim_destino.tipo;
                             if (tipo_dest === tipo_expr) {
+                                nodo_anotado.agregar_hijo(nodo_expr_anotado);
                                 nodo_anotado.tipo_dato = tipo_dest;
                                 nodo_anotado.valor = val_expr;
                                 sim_destino.valor = val_expr;
                                 if (nodo_destino_anotado) nodo_destino_anotado.valor = val_expr;
                             } else if (tipo_dest === "float" && tipo_expr === "int") {
-                                nodo_anotado.tipo_dato = "float";
                                 const val_num = _sem_evaluar_a_numero(val_expr);
-                                const val_prom = val_num !== null ? `${val_num}.0` : val_expr;
+                                const val_prom = val_num !== null ? _sem_formatear_resultado(val_num, "float") : val_expr;
+                                const nodoCoercion = new NodoASTDecorado("Coerción implícita (int → float)", "float", val_prom, linea, columna);
+                                nodoCoercion.agregar_hijo(nodo_expr_anotado);
+                                nodo_anotado.agregar_hijo(nodoCoercion);
+                                nodo_anotado.tipo_dato = "float";
                                 nodo_anotado.valor = val_prom;
                                 sim_destino.valor = val_prom;
                                 if (nodo_destino_anotado) nodo_destino_anotado.valor = val_prom;
                             } else if (tipo_dest === "int" && (tipo_expr === "float" || tipo_expr === "real")) {
+                                nodo_anotado.agregar_hijo(nodo_expr_anotado);
                                 registrarError(linea, columna, `Incompatibilidad de tipos: No se puede asignar un valor 'float' a la variable entera '${var_destino}'`, var_destino);
                                 nodo_anotado.tipo_dato = "error";
                                 nodo_anotado.valor = val_expr;
                                 nodo_anotado.texto = `Asignación  [ERROR: Incompatibilidad int = float]`;
                                 if (nodo_destino_anotado) nodo_destino_anotado.valor = val_expr;
                             } else {
+                                nodo_anotado.agregar_hijo(nodo_expr_anotado);
                                 registrarError(linea, columna, `Incompatibilidad de tipos: No se puede asignar tipo '${tipo_expr}' a variable '${var_destino}' de tipo '${tipo_dest}'`, var_destino);
                                 nodo_anotado.tipo_dato = "error";
                                 nodo_anotado.valor = val_expr;
                                 nodo_anotado.texto = `Asignación  [ERROR: Incompatibilidad ${tipo_dest} = ${tipo_expr}]`;
                             }
                         } else if (!sim_destino) {
+                            nodo_anotado.agregar_hijo(nodo_expr_anotado);
                             nodo_anotado.tipo_dato = "error";
                             nodo_anotado.valor = val_expr;
                         } else {
+                            nodo_anotado.agregar_hijo(nodo_expr_anotado);
                             nodo_anotado.tipo_dato = (nodo_expr_anotado && nodo_expr_anotado.tipo_dato) || "null";
                             nodo_anotado.valor = val_expr;
                         }
@@ -583,25 +590,44 @@ const SemanticAnalyzer = {
                 return new NodoASTDecorado(`Booleano: ${bool_str}`, "bool", bool_str, linea, columna);
             }
 
+            if (nombre.startsWith("Conversión (")) {
+                const target = nombre.includes("int") ? "int" : "float";
+                const primerHijo = hijos[0] ? procesarNodo(hijos[0]) : null;
+                const tipo_src = primerHijo ? primerHijo.tipo_dato : "error";
+                let val_res = "dinámico";
+                if (primerHijo && primerHijo.valor !== null && primerHijo.valor !== "null" && primerHijo.valor !== "dinámico") {
+                    const n_v = _sem_evaluar_a_numero(primerHijo.valor);
+                    if (n_v !== null) {
+                        val_res = target === "int" ? String(Math.trunc(n_v)) : _sem_formatear_resultado(n_v, "float");
+                    }
+                }
+                const nodo_anotado = new NodoASTDecorado(`Conversión explícita (${tipo_src} → ${target})`, target, val_res, linea, columna);
+                if (primerHijo) nodo_anotado.agregar_hijo(primerHijo);
+                return nodo_anotado;
+            }
+
             if (nombre.startsWith("Signo_Unario:") || nombre.startsWith("Op Unaria")) {
                 let op = '-';
                 if (nombre.startsWith("Signo_Unario:")) {
                     op = nombre.replace("Signo_Unario:", "").trim();
                 } else {
-                    op = nombre.includes('!') ? '!' : '-';
+                    op = nombre.includes('!') ? '!' : (nombre.includes('+') ? '+' : '-');
                 }
                 const primerHijo = hijos[0] ? procesarNodo(hijos[0]) : null;
-                const tipo_u = primerHijo ? primerHijo.tipo_dato : "int";
+                const tipo_u = op === '!' ? 'bool' : (primerHijo ? primerHijo.tipo_dato : "int");
                 const val_u = primerHijo ? primerHijo.valor : null;
                 let val_res = "null";
-                if (val_u !== null && val_u !== undefined && val_u !== "null") {
+                if (op === '!') {
+                    if (val_u === 'true') val_res = 'false';
+                    else if (val_u === 'false') val_res = 'true';
+                } else if (val_u !== null && val_u !== undefined && val_u !== "null") {
                     const n_u = _sem_evaluar_a_numero(val_u);
                     if (n_u !== null) {
-                        val_res = (op === "-") ? String(-n_u) : String(n_u);
+                        val_res = _sem_formatear_resultado((op === "-") ? -n_u : n_u, tipo_u);
                     }
                 }
 
-                const nodo_anotado = new NodoASTDecorado(`Signo Unario: ${op}`, tipo_u, val_res, linea, columna);
+                const nodo_anotado = new NodoASTDecorado(op === '!' ? 'Operador Lógico: !' : `Signo Unario: ${op}`, tipo_u, val_res, linea, columna);
                 if (primerHijo) nodo_anotado.agregar_hijo(primerHijo);
                 return nodo_anotado;
             }
@@ -631,6 +657,7 @@ const SemanticAnalyzer = {
                             registrarError(h.linea || linea, h.columna || columna, `Variable '${var_name}' en cin no ha sido declarada`, var_name);
                             nodo_anotado.agregar_hijo(new NodoASTDecorado(`Variable: ${var_name}  [ERROR: No declarada]`, "error", "null", h.linea || linea, h.columna || columna));
                         } else {
+                            sim.valor = "dinámico";
                             nodo_anotado.agregar_hijo(new NodoASTDecorado(`Variable: ${var_name}`, sim.tipo, "dinámico", h.linea || linea, h.columna || columna));
                         }
                     } else {

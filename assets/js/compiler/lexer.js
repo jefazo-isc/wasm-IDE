@@ -6,18 +6,18 @@ const Lexer = {
     patrones: [
         { tipo: 'COM_MULTI',     regex: /^\/\*[\s\S]*?\*\// },
         { tipo: 'COM_SIMPLE',    regex: /^\/\/[^\n]*/ },
-        { tipo: 'RESERVADA',     regex: /^(if|else|end|do|while|switch|case|int|float|bool|main|cin|cout|real|then|until|true|false)\b/ },
+        { tipo: 'RESERVADA',     regex: /^(if|else|end|do|while|for|switch|case|default|break|continue|return|void|int|float|double|bool|char|main|cin|cout|printf|scanf|real|then|until|true|false)\b/ },
         { tipo: 'ID',            regex: /^[a-zA-Z_][a-zA-Z0-9_]*/ },
         { tipo: 'NUM_REAL',      regex: /^[0-9]+\.[0-9]+/ },
         { tipo: 'ERR_NUM',       regex: /^[0-9]+\.(?![0-9])/ },
         { tipo: 'NUM_ENTERO',    regex: /^[0-9]+/ },
         { tipo: 'OP_RELACIONAL', regex: /^(<\s*<|>\s*>|<\s*=|>\s*=|!\s*=|=\s*=|<|>)/ },
         { tipo: 'OP_LOGICO',     regex: /^(&\s*&|\|\s*\||!)/ },
+        { tipo: 'ASIGNACION',    regex: /^(\+=|-=|\*=|\/=|=)/ },
         { tipo: 'OP_ARITMETICO', regex: /^(\+[ \t]*\+|-[ \t]*-|\+|-|\*|\/|%|\^)/ },
-        { tipo: 'ASIGNACION',    regex: /^=/ },
-        { tipo: 'CADENA',        regex: /^"[^"]*"/ },
+        { tipo: 'CADENA',        regex: /^"(?:\\.|[^"\\])*"/ },
         { tipo: 'CARACTER',      regex: /^'[^']*'/ },
-        { tipo: 'SIMBOLO',       regex: /^(\(|\)|\{|\}|,|;|"|\')/ }
+        { tipo: 'SIMBOLO',       regex: /^(\(|\)|\{|\}|,|;|"|\'|:|&)/ }
     ],
 
     analizar(codigo) {

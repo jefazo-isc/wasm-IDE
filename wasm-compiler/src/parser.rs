@@ -124,8 +124,8 @@ impl Parser {
                 return;
             }
             match self.current().lexema.as_str() {
-                "int" | "float" | "bool" | "real" | "if" | "while" | "do" | "cin" | "cout"
-                | "}" | "end" | "else" | "then" => return,
+                "int" | "float" | "double" | "bool" | "real" | "if" | "while" | "do" | "for" | "switch"
+                | "case" | "default" | "cin" | "cout" | "}" | "end" | "else" | "then" => return,
                 _ => self.advance(),
             }
         }
@@ -216,7 +216,11 @@ impl Parser {
     fn lista_declaracion(&mut self) -> Vec<AstNode> {
         let mut nodos = Vec::new();
         while self.current().tipo != "EOF" && self.current().lexema != "}" {
-            if let Some(nodo) = self.declaracion() {
+            let t = self.current();
+            if matches!(t.lexema.as_str(), "int" | "float" | "double" | "bool" | "real") {
+                let decl_nodes = self.declaracion_variable_con_init();
+                nodos.extend(decl_nodes);
+            } else if let Some(nodo) = self.sentencia() {
                 nodos.push(nodo);
             }
             if self.panic_mode {
@@ -226,19 +230,65 @@ impl Parser {
         nodos
     }
 
-    fn declaracion(&mut self) -> Option<AstNode> {
-        let t = self.current();
-        match t.lexema.as_str() {
-            "int" | "float" | "bool" | "real" => self.declaracion_variable(),
-            _ => self.sentencia(),
-        }
-    }
-
-    fn declaracion_variable(&mut self) -> Option<AstNode> {
+    fn declaracion_variable_con_init(&mut self) -> Vec<AstNode> {
         let t = self.current();
         let tipo = self.tipo();
-        let ids = self.identificador();
+        let mut ids: Vec<TipoIdInfo> = Vec::new();
+        let mut inits: Vec<(TipoIdInfo, AstNode)> = Vec::new();
 
+        let t_id = self.current();
+        if t_id.tipo == "ID" {
+            let first_info = TipoIdInfo {
+                valor: t_id.lexema.clone(),
+                linea: t_id.linea,
+            };
+            self.advance();
+            if self.current().lexema == "=" {
+                self.advance();
+                if let Some(expr) = self.expresion() {
+                    inits.push((
+                        TipoIdInfo {
+                            valor: first_info.valor.clone(),
+                            linea: first_info.linea,
+                        },
+                        expr,
+                    ));
+                }
+            }
+            ids.push(first_info);
+
+            while self.current().lexema == "," {
+                self.advance();
+                let t2 = self.current();
+                if t2.tipo == "ID" {
+                    let next_info = TipoIdInfo {
+                        valor: t2.lexema.clone(),
+                        linea: t2.linea,
+                    };
+                    self.advance();
+                    if self.current().lexema == "=" {
+                        self.advance();
+                        if let Some(expr) = self.expresion() {
+                            inits.push((
+                                TipoIdInfo {
+                                    valor: next_info.valor.clone(),
+                                    linea: next_info.linea,
+                                },
+                                expr,
+                            ));
+                        }
+                    }
+                    ids.push(next_info);
+                } else {
+                    self.error("Se esperaba un identificador después de ','");
+                    break;
+                }
+            }
+        } else {
+            self.error("Se esperaba un identificador");
+        }
+
+        let mut resultado = Vec::new();
         if let Some(tp) = tipo {
             if !ids.is_empty() {
                 let mut nodos = Vec::new();
@@ -257,49 +307,38 @@ impl Parser {
                 if !self.match_lexema(";") {
                     self.synchronize();
                 }
-                return Some(AstNode {
+                resultado.push(AstNode {
                     name: "Declaración Variable".to_string(),
                     linea: t.linea,
                     children: Some(nodos),
                 });
-            }
-        }
-        None
-    }
-
-    fn identificador(&mut self) -> Vec<TipoIdInfo> {
-        let mut ids = Vec::new();
-        let t = self.current();
-        if t.tipo == "ID" {
-            ids.push(TipoIdInfo {
-                valor: t.lexema,
-                linea: t.linea,
-            });
-            self.advance();
-            while self.current().lexema == "," {
-                self.advance();
-                let t2 = self.current();
-                if t2.tipo == "ID" {
-                    ids.push(TipoIdInfo {
-                        valor: t2.lexema.clone(),
-                        linea: t2.linea,
+                for (id_info, expr) in inits {
+                    resultado.push(AstNode {
+                        name: "Asignación (=)".to_string(),
+                        linea: id_info.linea,
+                        children: Some(vec![
+                            AstNode {
+                                name: format!("Variable: {}", id_info.valor),
+                                linea: id_info.linea,
+                                children: None,
+                            },
+                            AstNode {
+                                name: "Valor".to_string(),
+                                linea: id_info.linea,
+                                children: Some(vec![expr]),
+                            },
+                        ]),
                     });
-                    self.advance();
-                } else {
-                    self.error("Se esperaba un identificador después de ','");
-                    break;
                 }
             }
-        } else {
-            self.error("Se esperaba un identificador");
         }
-        ids
+        resultado
     }
 
     fn tipo(&mut self) -> Option<TipoIdInfo> {
         let t = self.current();
         match t.lexema.as_str() {
-            "int" | "float" | "bool" | "real" => {
+            "int" | "float" | "double" | "bool" | "real" => {
                 self.advance();
                 Some(TipoIdInfo {
                     valor: t.lexema,
@@ -408,15 +447,16 @@ impl Parser {
             "while" => return Some(self.iteracion()),
             "do" => return Some(self.repeticion()),
             "for" => return Some(self.sent_for_c()),
+            "switch" => return Some(self.sent_switch_c()),
             "cin" => return Some(self.sent_in()),
             "cout" => return Some(self.sent_in_out("cout")),
             "printf" => return Some(self.sent_printf()),
             "scanf" => return Some(self.sent_scanf()),
             "return" => return Some(self.sent_return()),
-            "int" | "float" | "bool" | "real" | "char" => {
+            "int" | "float" | "double" | "bool" | "real" | "char" => {
                 self.error("Declaración de variable no permitida en este ámbito");
                 self.panic_mode = false;
-                self.declaracion_variable();
+                let _ = self.declaracion_variable_con_init();
                 return None;
             }
             _ => {
@@ -496,6 +536,54 @@ impl Parser {
                     linea: t.linea,
                     children: None,
                 }]),
+            };
+        }
+
+        if matches!(self.current().lexema.as_str(), "+=" | "-=" | "*=" | "/=") {
+            let op_lex = self.current().lexema.clone();
+            let op_char = &op_lex[0..1];
+            self.advance();
+            let exp = self.sent_expresion();
+            let op_name = if op_char == "+" || op_char == "-" {
+                format!("Operación Aditiva ({})", op_char)
+            } else {
+                format!("Operación Multiplicativa ({})", op_char)
+            };
+            let desugared = AstNode {
+                name: op_name,
+                linea: t.linea,
+                children: Some(vec![
+                    AstNode {
+                        name: "Izq".to_string(),
+                        linea: t.linea,
+                        children: Some(vec![AstNode {
+                            name: format!("Identificador: {}", t.lexema),
+                            linea: t.linea,
+                            children: None,
+                        }]),
+                    },
+                    AstNode {
+                        name: "Der".to_string(),
+                        linea: t.linea,
+                        children: Some(exp.into_iter().collect()),
+                    },
+                ]),
+            };
+            return AstNode {
+                name: "Asignación (=)".to_string(),
+                linea: t.linea,
+                children: Some(vec![
+                    AstNode {
+                        name: format!("Variable: {}", t.lexema),
+                        linea: t.linea,
+                        children: None,
+                    },
+                    AstNode {
+                        name: "Valor".to_string(),
+                        linea: t.linea,
+                        children: Some(vec![desugared]),
+                    },
+                ]),
             };
         }
 
@@ -586,6 +674,8 @@ impl Parser {
                     if !self.match_lexema("}") {
                         self.synchronize();
                     }
+                } else if self.current().lexema == "if" {
+                    cuerpo_else = vec![self.seleccion()];
                 } else {
                     cuerpo_else = self.lista_sentencias(&["end"]);
                     if self.current().lexema == "end" {
@@ -752,23 +842,32 @@ impl Parser {
         let mut nodos = Vec::new();
 
         if self.current().lexema == ">>" {
-            self.advance();
+            while self.current().lexema == ">>" {
+                self.advance();
+                let t2 = self.current();
+                if t2.tipo == "ID" {
+                    nodos.push(AstNode {
+                        name: format!("Destino: {}", t2.lexema),
+                        linea: t2.linea,
+                        children: None,
+                    });
+                    self.advance();
+                } else if !self.panic_mode {
+                    self.error("Se esperaba un identificador");
+                    break;
+                }
+            }
         } else {
             self.error("Se esperaba '>>' despues de cin");
             self.panic_mode = false;
-        }
-
-        let t2 = self.current();
-        if t2.tipo == "ID" {
-            nodos.push(AstNode {
-                name: format!("Destino: {}", t2.lexema),
-                linea: t2.linea,
-                children: None,
-            });
-            self.advance();
-        } else {
-            if !self.panic_mode {
-                self.error("Se esperaba un identificador");
+            let t2 = self.current();
+            if t2.tipo == "ID" {
+                nodos.push(AstNode {
+                    name: format!("Destino: {}", t2.lexema),
+                    linea: t2.linea,
+                    children: None,
+                });
+                self.advance();
             }
         }
 
@@ -1027,7 +1126,7 @@ impl Parser {
             });
         }
 
-        if ["!", "-", "++", "--"].contains(&t.lexema.as_str()) {
+        if ["!", "-", "+", "++", "--"].contains(&t.lexema.as_str()) {
             self.advance();
             let nodo = self.unaria();
             return Some(AstNode {
@@ -1041,6 +1140,50 @@ impl Parser {
 
     fn componente(&mut self) -> Option<AstNode> {
         let t = self.current();
+
+        // Conversión explícita estilo C: (float)expr, (real)expr, (double)expr, (int)expr
+        if t.lexema == "("
+            && self.pos + 2 < self.total
+            && matches!(
+                self.tokens[self.pos + 1].lexema.as_str(),
+                "float" | "real" | "double" | "int"
+            )
+            && self.tokens[self.pos + 2].lexema == ")"
+        {
+            let target = if self.tokens[self.pos + 1].lexema == "int" {
+                "int"
+            } else {
+                "float"
+            };
+            self.advance(); // (
+            self.advance(); // tipo
+            self.advance(); // )
+            let inner = self.unaria();
+            return Some(AstNode {
+                name: format!("Conversión ({})", target),
+                linea: t.linea,
+                children: Some(inner.into_iter().collect()),
+            });
+        }
+
+        // Conversión explícita funcional (estilo Louden FLOAT(x) / float(x) / int(x))
+        if matches!(t.lexema.as_str(), "float" | "real" | "double" | "int")
+            && self.pos + 1 < self.total
+            && self.tokens[self.pos + 1].lexema == "("
+        {
+            let target = if t.lexema == "int" { "int" } else { "float" };
+            self.advance(); // tipo
+            self.advance(); // (
+            let inner = self.expresion();
+            if !self.match_lexema(")") {
+                self.synchronize();
+            }
+            return Some(AstNode {
+                name: format!("Conversión ({})", target),
+                linea: t.linea,
+                children: Some(inner.into_iter().collect()),
+            });
+        }
 
         if t.lexema == "(" {
             self.advance();
@@ -1134,22 +1277,19 @@ impl Parser {
             if self.current().tipo == "CADENA" {
                 self.advance();
             }
-            if self.current().lexema == "," {
-                self.advance();
-            }
-            if self.current().lexema == "&" {
-                self.advance();
-            }
-            let id_tok = self.current();
-            if id_tok.tipo == "ID" {
-                nodos.push(AstNode {
-                    name: format!("Destino: {}", id_tok.lexema),
-                    linea: id_tok.linea,
-                    children: None,
-                });
-                self.advance();
-            }
             while self.current().tipo != "EOF" && self.current().lexema != ")" {
+                if self.current().lexema == "," || self.current().lexema == "&" {
+                    self.advance();
+                    continue;
+                }
+                let id_tok = self.current();
+                if id_tok.tipo == "ID" {
+                    nodos.push(AstNode {
+                        name: format!("Destino: {}", id_tok.lexema),
+                        linea: id_tok.linea,
+                        children: None,
+                    });
+                }
                 self.advance();
             }
             let _ = self.match_lexema(")");
@@ -1183,20 +1323,24 @@ impl Parser {
         let t = self.current();
         self.advance(); // for
         let _ = self.match_lexema("(");
-        let init = if self.current().lexema != ";" {
-            if self.current().tipo == "ID" {
-                Some(self.asignacion())
+        let mut init_nodes = Vec::new();
+        if self.current().lexema != ";" {
+            if matches!(
+                self.current().lexema.as_str(),
+                "int" | "float" | "double" | "real"
+            ) {
+                init_nodes = self.declaracion_variable_con_init();
+            } else if self.current().tipo == "ID" {
+                init_nodes.push(self.asignacion());
             } else {
                 while self.current().tipo != "EOF" && self.current().lexema != ";" {
                     self.advance();
                 }
                 let _ = self.match_lexema(";");
-                None
             }
         } else {
             self.advance();
-            None
-        };
+        }
         let cond = if self.current().lexema != ";" {
             self.expresion()
         } else {
@@ -1204,31 +1348,169 @@ impl Parser {
         };
         let _ = self.match_lexema(";");
         let step = if self.current().lexema != ")" {
-            let id_t = self.current();
-            if id_t.tipo == "ID" {
+            let cur_t = self.current();
+            if cur_t.lexema == "++" || cur_t.lexema == "--" {
+                let op = cur_t.lexema.clone();
+                self.advance();
+                let id_t = self.current();
+                if id_t.tipo == "ID" {
+                    self.advance();
+                    Some(AstNode {
+                        name: "Asignación (=)".to_string(),
+                        linea: id_t.linea,
+                        children: Some(vec![
+                            AstNode {
+                                name: format!("Variable: {}", id_t.lexema),
+                                linea: id_t.linea,
+                                children: None,
+                            },
+                            AstNode {
+                                name: "Valor".to_string(),
+                                linea: id_t.linea,
+                                children: Some(vec![AstNode {
+                                    name: format!(
+                                        "Operación Aditiva ({})",
+                                        if op == "++" { "+" } else { "-" }
+                                    ),
+                                    linea: id_t.linea,
+                                    children: Some(vec![
+                                        AstNode {
+                                            name: "Izq".to_string(),
+                                            linea: id_t.linea,
+                                            children: Some(vec![AstNode {
+                                                name: format!("Identificador: {}", id_t.lexema),
+                                                linea: id_t.linea,
+                                                children: None,
+                                            }]),
+                                        },
+                                        AstNode {
+                                            name: "Der".to_string(),
+                                            linea: id_t.linea,
+                                            children: Some(vec![AstNode {
+                                                name: "Número: 1".to_string(),
+                                                linea: id_t.linea,
+                                                children: None,
+                                            }]),
+                                        },
+                                    ]),
+                                }]),
+                            },
+                        ]),
+                    })
+                } else {
+                    None
+                }
+            } else if cur_t.tipo == "ID" {
+                let id_t = cur_t;
                 self.advance();
                 if self.current().lexema == "++" || self.current().lexema == "--" {
                     let op = self.current().lexema.clone();
                     self.advance();
                     Some(AstNode {
-                        name: format!("Asignación: {}", id_t.lexema),
+                        name: "Asignación (=)".to_string(),
                         linea: id_t.linea,
-                        children: Some(vec![AstNode {
-                            name: format!("Operación Aditiva: {}", if op == "++" { "+" } else { "-" }),
-                            linea: id_t.linea,
-                            children: Some(vec![
-                                AstNode { name: "Izq".to_string(), linea: id_t.linea, children: Some(vec![AstNode { name: format!("Identificador: {}", id_t.lexema), linea: id_t.linea, children: None }]) },
-                                AstNode { name: "Der".to_string(), linea: id_t.linea, children: Some(vec![AstNode { name: "Número: 1".to_string(), linea: id_t.linea, children: None }]) },
-                            ]),
-                        }]),
+                        children: Some(vec![
+                            AstNode {
+                                name: format!("Variable: {}", id_t.lexema),
+                                linea: id_t.linea,
+                                children: None,
+                            },
+                            AstNode {
+                                name: "Valor".to_string(),
+                                linea: id_t.linea,
+                                children: Some(vec![AstNode {
+                                    name: format!(
+                                        "Operación Aditiva ({})",
+                                        if op == "++" { "+" } else { "-" }
+                                    ),
+                                    linea: id_t.linea,
+                                    children: Some(vec![
+                                        AstNode {
+                                            name: "Izq".to_string(),
+                                            linea: id_t.linea,
+                                            children: Some(vec![AstNode {
+                                                name: format!("Identificador: {}", id_t.lexema),
+                                                linea: id_t.linea,
+                                                children: None,
+                                            }]),
+                                        },
+                                        AstNode {
+                                            name: "Der".to_string(),
+                                            linea: id_t.linea,
+                                            children: Some(vec![AstNode {
+                                                name: "Número: 1".to_string(),
+                                                linea: id_t.linea,
+                                                children: None,
+                                            }]),
+                                        },
+                                    ]),
+                                }]),
+                            },
+                        ]),
+                    })
+                } else if matches!(self.current().lexema.as_str(), "+=" | "-=" | "*=" | "/=") {
+                    let op_lex = self.current().lexema.clone();
+                    let op_char = &op_lex[0..1];
+                    self.advance();
+                    let val = self.expresion();
+                    let op_name = if op_char == "+" || op_char == "-" {
+                        format!("Operación Aditiva ({})", op_char)
+                    } else {
+                        format!("Operación Multiplicativa ({})", op_char)
+                    };
+                    Some(AstNode {
+                        name: "Asignación (=)".to_string(),
+                        linea: id_t.linea,
+                        children: Some(vec![
+                            AstNode {
+                                name: format!("Variable: {}", id_t.lexema),
+                                linea: id_t.linea,
+                                children: None,
+                            },
+                            AstNode {
+                                name: "Valor".to_string(),
+                                linea: id_t.linea,
+                                children: Some(vec![AstNode {
+                                    name: op_name,
+                                    linea: id_t.linea,
+                                    children: Some(vec![
+                                        AstNode {
+                                            name: "Izq".to_string(),
+                                            linea: id_t.linea,
+                                            children: Some(vec![AstNode {
+                                                name: format!("Identificador: {}", id_t.lexema),
+                                                linea: id_t.linea,
+                                                children: None,
+                                            }]),
+                                        },
+                                        AstNode {
+                                            name: "Der".to_string(),
+                                            linea: id_t.linea,
+                                            children: Some(val.into_iter().collect()),
+                                        },
+                                    ]),
+                                }]),
+                            },
+                        ]),
                     })
                 } else if self.current().lexema == "=" {
                     self.advance();
                     let val = self.expresion();
                     Some(AstNode {
-                        name: format!("Asignación: {}", id_t.lexema),
+                        name: "Asignación (=)".to_string(),
                         linea: id_t.linea,
-                        children: Some(val.into_iter().collect()),
+                        children: Some(vec![
+                            AstNode {
+                                name: format!("Variable: {}", id_t.lexema),
+                                linea: id_t.linea,
+                                children: None,
+                            },
+                            AstNode {
+                                name: "Valor".to_string(),
+                                linea: id_t.linea,
+                                children: Some(val.into_iter().collect()),
+                            },
+                        ]),
                     })
                 } else {
                     None
@@ -1273,16 +1555,175 @@ impl Parser {
             ]),
         };
 
-        let mut children = Vec::new();
-        if let Some(i) = init {
-            children.push(i);
-        }
+        let mut children = init_nodes;
         children.push(while_node);
 
         AstNode {
             name: "Bucle FOR".to_string(),
             linea: t.linea,
             children: Some(children),
+        }
+    }
+
+    fn sent_switch_c(&mut self) -> AstNode {
+        let t = self.current();
+        self.advance(); // switch
+        let _ = self.match_lexema("(");
+        let switch_expr = self.expresion();
+        let _ = self.match_lexema(")");
+        if !self.match_lexema("{") {
+            self.synchronize();
+            return AstNode {
+                name: "Sentencia SWITCH".to_string(),
+                linea: t.linea,
+                children: None,
+            };
+        }
+
+        let mut cases: Vec<(Vec<AstNode>, Vec<AstNode>, usize)> = Vec::new();
+        let mut default_body: Vec<AstNode> = Vec::new();
+
+        while self.current().tipo != "EOF" && self.current().lexema != "}" {
+            if self.current().lexema == "case" {
+                let case_linea = self.current().linea;
+                let mut case_vals: Vec<AstNode> = Vec::new();
+                while self.current().lexema == "case" {
+                    self.advance(); // case
+                    if let Some(val_exp) = self.expresion() {
+                        case_vals.push(val_exp);
+                    }
+                    if !self.match_lexema(":") {
+                        self.panic_mode = false;
+                    }
+                }
+                let mut body = Vec::new();
+                while self.current().tipo != "EOF"
+                    && !matches!(self.current().lexema.as_str(), "case" | "default" | "}")
+                {
+                    if self.current().lexema == "break" {
+                        self.advance();
+                        if self.current().lexema == ";" {
+                            self.advance();
+                        }
+                        break;
+                    }
+                    if let Some(s) = self.sentencia() {
+                        body.push(s);
+                    }
+                    if self.panic_mode {
+                        self.synchronize();
+                    }
+                }
+                cases.push((case_vals, body, case_linea));
+            } else if self.current().lexema == "default" {
+                self.advance(); // default
+                if !self.match_lexema(":") {
+                    self.panic_mode = false;
+                }
+                while self.current().tipo != "EOF"
+                    && !matches!(self.current().lexema.as_str(), "case" | "default" | "}")
+                {
+                    if self.current().lexema == "break" {
+                        self.advance();
+                        if self.current().lexema == ";" {
+                            self.advance();
+                        }
+                        break;
+                    }
+                    if let Some(s) = self.sentencia() {
+                        default_body.push(s);
+                    }
+                    if self.panic_mode {
+                        self.synchronize();
+                    }
+                }
+            } else {
+                self.error(&format!(
+                    "Se esperaba 'case', 'default' o '}}' dentro de switch, se encontró '{}'",
+                    self.current().lexema
+                ));
+                self.advance();
+                self.panic_mode = false;
+            }
+        }
+        let _ = self.match_lexema("}");
+
+        let mut else_nodes = default_body;
+        if let Some(sw_expr) = switch_expr {
+            for (vals, body, c_linea) in cases.into_iter().rev() {
+                if vals.is_empty() {
+                    continue;
+                }
+                let mut cond_opt: Option<AstNode> = None;
+                for v in vals {
+                    let eq_node = AstNode {
+                        name: "Operación Relacional (==)".to_string(),
+                        linea: c_linea,
+                        children: Some(vec![
+                            AstNode {
+                                name: "Izq".to_string(),
+                                linea: c_linea,
+                                children: Some(vec![sw_expr.clone()]),
+                            },
+                            AstNode {
+                                name: "Der".to_string(),
+                                linea: c_linea,
+                                children: Some(vec![v]),
+                            },
+                        ]),
+                    };
+                    cond_opt = Some(match cond_opt {
+                        None => eq_node,
+                        Some(prev) => AstNode {
+                            name: "Op Lógico (||)".to_string(),
+                            linea: c_linea,
+                            children: Some(vec![
+                                AstNode {
+                                    name: "Izq".to_string(),
+                                    linea: c_linea,
+                                    children: Some(vec![prev]),
+                                },
+                                AstNode {
+                                    name: "Der".to_string(),
+                                    linea: c_linea,
+                                    children: Some(vec![eq_node]),
+                                },
+                            ]),
+                        },
+                    });
+                }
+
+                let mut if_ch = vec![
+                    AstNode {
+                        name: "Condición".to_string(),
+                        linea: c_linea,
+                        children: Some(cond_opt.into_iter().collect()),
+                    },
+                    AstNode {
+                        name: "Bloque THEN".to_string(),
+                        linea: c_linea,
+                        children: Some(body),
+                    },
+                ];
+                if !else_nodes.is_empty() {
+                    if_ch.push(AstNode {
+                        name: "Bloque ELSE".to_string(),
+                        linea: c_linea,
+                        children: Some(else_nodes),
+                    });
+                }
+                else_nodes = vec![AstNode {
+                    name: "Sentencia IF".to_string(),
+                    linea: c_linea,
+                    children: Some(if_ch),
+                }];
+            }
+        }
+
+        AstNode {
+            name: "Sentencia SWITCH".to_string(),
+            linea: t.linea,
+            children: Some(else_nodes),
         }
     }
 
@@ -1531,7 +1972,15 @@ impl Parser {
                 linea: t.linea,
                 children: Some(e.into_iter().collect()),
             });
-        } else if t.tipo == "NUM_ENTERO" {
+        } else if t.lexema == "-" {
+            self.advance();
+            let inner = self.tiny_factor();
+            return Some(AstNode {
+                name: "Op Unaria (-)".to_string(),
+                linea: t.linea,
+                children: Some(inner.into_iter().collect()),
+            });
+        } else if t.tipo == "NUM_ENTERO" || t.tipo == "NUM_REAL" {
             self.advance();
             return Some(AstNode {
                 name: format!("Número: {}", t.lexema),
@@ -1804,11 +2253,38 @@ impl Parser {
     fn py_assign(&mut self) -> AstNode {
         let t = self.current();
         self.advance(); // ID
-        if !self.match_lexema("=") {
+        let op_tok = self.current();
+        if op_tok.tipo != "ASIGNACION" {
             self.error("Se esperaba '=' en asignación Python");
+        } else {
+            self.advance();
+        }
+        // Detectar patrón x = float(input(...))
+        if op_tok.lexema == "="
+            && self.current().lexema == "float"
+            && self.pos + 2 < self.total
+            && self.tokens[self.pos + 2].lexema == "input"
+        {
+            while self.current().tipo != "NEWLINE" && self.current().tipo != "EOF" {
+                self.advance();
+            }
+            self.py_skip_newlines();
+            return AstNode {
+                name: "Entrada (cin)".to_string(),
+                linea: t.linea,
+                children: Some(vec![AstNode {
+                    name: format!("Destino (float): {}", t.lexema),
+                    linea: t.linea,
+                    children: None,
+                }]),
+            };
         }
         // Detectar patrón x = int(input(...)) o x = input(...)
-        if self.current().lexema == "int" && self.pos + 2 < self.total && self.tokens[self.pos + 2].lexema == "input" {
+        if op_tok.lexema == "="
+            && self.current().lexema == "int"
+            && self.pos + 2 < self.total
+            && self.tokens[self.pos + 2].lexema == "input"
+        {
             while self.current().tipo != "NEWLINE" && self.current().tipo != "EOF" {
                 self.advance();
             }
@@ -1823,7 +2299,7 @@ impl Parser {
                 }]),
             };
         }
-        if self.current().lexema == "input" {
+        if op_tok.lexema == "=" && self.current().lexema == "input" {
             while self.current().tipo != "NEWLINE" && self.current().tipo != "EOF" {
                 self.advance();
             }
@@ -1840,6 +2316,39 @@ impl Parser {
         }
         let exp = self.py_exp();
         self.py_skip_newlines();
+        if matches!(op_tok.lexema.as_str(), "+=" | "-=" | "*=" | "/=") {
+            let op_char = &op_tok.lexema[0..1];
+            let node_name = if op_char == "+" || op_char == "-" {
+                format!("Operación Aditiva: {}", op_char)
+            } else {
+                format!("Operación Multiplicativa: {}", op_char)
+            };
+            let desugared = AstNode {
+                name: node_name,
+                linea: t.linea,
+                children: Some(vec![
+                    AstNode {
+                        name: "Izq".to_string(),
+                        linea: t.linea,
+                        children: Some(vec![AstNode {
+                            name: format!("Identificador: {}", t.lexema),
+                            linea: t.linea,
+                            children: None,
+                        }]),
+                    },
+                    AstNode {
+                        name: "Der".to_string(),
+                        linea: t.linea,
+                        children: Some(exp.into_iter().collect()),
+                    },
+                ]),
+            };
+            return AstNode {
+                name: format!("Asignación: {}", t.lexema),
+                linea: t.linea,
+                children: Some(vec![desugared]),
+            };
+        }
         AstNode {
             name: format!("Asignación: {}", t.lexema),
             linea: t.linea,
@@ -1924,14 +2433,13 @@ impl Parser {
     }
 
     fn py_mul(&mut self) -> Option<AstNode> {
-        let mut izq = self.py_atom()?;
+        let mut izq = self.py_unary()?;
         while ["*", "/", "//", "%"].contains(&self.current().lexema.as_str()) {
             let op = self.current();
             self.advance();
-            let der = self.py_atom()?;
-            let sym = if op.lexema == "//" { "/" } else { op.lexema.as_str() };
+            let der = self.py_unary()?;
             izq = AstNode {
-                name: format!("Operación Multiplicativa: {}", sym),
+                name: format!("Operación Multiplicativa: {}", op.lexema),
                 linea: op.linea,
                 children: Some(vec![
                     AstNode { name: "Izq".to_string(), linea: op.linea, children: Some(vec![izq]) },
@@ -1942,8 +2450,38 @@ impl Parser {
         Some(izq)
     }
 
+    fn py_unary(&mut self) -> Option<AstNode> {
+        let t = self.current();
+        if t.lexema == "-" || t.lexema == "+" || t.lexema == "not" {
+            let sym = if t.lexema == "not" { "!" } else { t.lexema.as_str() };
+            self.advance();
+            let inner = self.py_unary()?;
+            return Some(AstNode {
+                name: format!("Op Unaria ({})", sym),
+                linea: t.linea,
+                children: Some(vec![inner]),
+            });
+        }
+        self.py_atom()
+    }
+
     fn py_atom(&mut self) -> Option<AstNode> {
         let t = self.current();
+        if matches!(t.lexema.as_str(), "float" | "int")
+            && self.pos + 1 < self.total
+            && self.tokens[self.pos + 1].lexema == "("
+        {
+            let target = t.lexema.clone();
+            self.advance(); // float/int
+            self.advance(); // (
+            let inner = self.py_exp();
+            let _ = self.match_lexema(")");
+            return Some(AstNode {
+                name: format!("Conversión ({})", target),
+                linea: t.linea,
+                children: Some(inner.into_iter().collect()),
+            });
+        }
         if t.lexema == "(" {
             self.advance();
             let e = self.py_exp();
@@ -2850,20 +3388,29 @@ impl Parser {
             self.advance();
         }
 
-        // Entrada estándar: `x = gets`, `x = gets.chomp`, `x = gets.to_i`, `x = gets.chomp.to_i`
+        // Entrada estándar: `x = gets`, `x = gets.chomp`, `x = gets.to_i`, `x = gets.to_f`, `x = gets.chomp.to_f`
         if self.current().lexema == "gets" {
             self.advance();
+            let mut es_float = false;
             while self.current().lexema == "." {
                 self.advance();
                 if self.current().tipo == "ID" {
+                    if self.current().lexema == "to_f" {
+                        es_float = true;
+                    }
                     self.advance();
                 }
             }
+            let dest_label = if es_float {
+                format!("Destino (float): {}", t.lexema)
+            } else {
+                format!("Destino: {}", t.lexema)
+            };
             return AstNode {
                 name: "Entrada (cin)".to_string(),
                 linea: t.linea,
                 children: Some(vec![AstNode {
-                    name: format!("Destino: {}", t.lexema),
+                    name: dest_label,
                     linea: t.linea,
                     children: None,
                 }]),

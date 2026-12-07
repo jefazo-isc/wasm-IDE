@@ -8,7 +8,7 @@ let highlightTimeout = null;
 
 function applySyntaxHighlighting(text) {
     const html = text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const kw = 'if|elsif|elif|else|unless|end|do|while|until|for|in|repeat|then|read|write|switch|case|when|break|continue|next|return|def|class|module|require|include|attr_reader|attr_writer|attr_accessor|super|private|protected|public|yield|puts|print|gets|input|range|int|float|bool|char|void|real|main|cin|cout|printf|scanf|true|false|nil|True|False|and|or|not';
+    const kw = 'if|elsif|elif|else|unless|end|do|while|until|for|in|repeat|then|read|write|switch|case|default|when|break|continue|next|return|def|class|module|require|include|attr_reader|attr_writer|attr_accessor|super|private|protected|public|yield|puts|print|gets|input|range|int|float|double|bool|char|void|real|main|cin|cout|printf|scanf|true|false|nil|True|False|and|or|not';
     const regex = new RegExp(`(\\/\\*[\\s\\S]*?\\*\\/|\\/\\/[^\\n]*|#[^\\n]*|\\{[^}\\n]*\\})|("[^"\\n]*"|'[^'\\n]*')|(@@?[a-zA-Z_][a-zA-Z0-9_]*|\\$[a-zA-Z_][a-zA-Z0-9_]*|:[a-zA-Z_][a-zA-Z0-9_]*[?!]?)|\\b(${kw})\\b|(&lt;=&gt;|===|&lt;=|&gt;=|!=|==|&lt;&lt;|&lt;|&gt;|&amp;&amp;|&amp;|\\|\\||\\||!)|(\\+\\+|--|\\*\\*|\\.\\.\\.|\\.\\.|\\+|-|\\*|\\/|%|\\^|~)|\\b\\d+(\\.\\d+)?\\b|\\b([a-zA-Z_][a-zA-Z0-9_]*[?!]?)\\b`, 'g');
 
     return html.replace(regex, (m, p1, p2, p3, p4, p5, p6, p7, p8) => {

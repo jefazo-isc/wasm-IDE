@@ -19,8 +19,59 @@ pub struct OptimizationReport {
     pub instrucciones_despues: usize,
 }
 
+#[derive(Clone, Copy, Debug)]
+enum ConstVal {
+    Int(i64),
+    Float(f64),
+}
+
+impl ConstVal {
+    fn parse(s: &str) -> Option<Self> {
+        if s.contains('.') {
+            s.parse::<f64>().ok().map(ConstVal::Float)
+        } else {
+            s.parse::<i64>().ok().map(ConstVal::Int)
+        }
+    }
+
+    fn as_f64(&self) -> f64 {
+        match *self {
+            ConstVal::Int(v) => v as f64,
+            ConstVal::Float(f) => f,
+        }
+    }
+
+    fn format(&self) -> String {
+        match *self {
+            ConstVal::Int(v) => v.to_string(),
+            ConstVal::Float(f) => {
+                if !f.is_finite() {
+                    f.to_string()
+                } else if f.fract() == 0.0 && f.abs() < 9e15 {
+                    format!("{}.0", f as i64)
+                } else {
+                    let r = (f * 1_000_000_000_000.0).round() / 1_000_000_000_000.0;
+                    if r == 0.0 && f != 0.0 {
+                        format!("{}", f)
+                    } else if r.fract() == 0.0 && r.abs() < 9e15 {
+                        format!("{}.0", r as i64)
+                    } else {
+                        format!("{}", r)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn limpiar_prefijo_unario(tok: &str) -> &str {
+    tok.trim_start_matches(|c| c == '-' || c == '!' || c == '+')
+}
+
 fn invalidar_cse(cse: &mut HashMap<String, String>, var: &str) {
-    cse.retain(|expr, prev| prev != var && !expr.split_whitespace().any(|tok| tok == var));
+    cse.retain(|expr, prev| {
+        prev != var && !expr.split_whitespace().any(|tok| limpiar_prefijo_unario(tok) == var)
+    });
 }
 
 pub fn optimizar_tac(tac: &str) -> OptimizationReport {
@@ -32,7 +83,7 @@ pub fn optimizar_tac(tac: &str) -> OptimizationReport {
 
     let instrucciones_antes = insts.len();
     let mut mejoras: Vec<String> = Vec::new();
-    let mut constantes: HashMap<String, i64> = HashMap::new();
+    let mut constantes: HashMap<String, ConstVal> = HashMap::new();
     let mut cse: HashMap<String, String> = HashMap::new();
 
     let mut pas1 = Vec::new();
@@ -50,93 +101,189 @@ pub fn optimizar_tac(tac: &str) -> OptimizationReport {
             pas1.push(line.clone());
             continue;
         }
+        if line.starts_with("WRITE ")
+            || line.starts_with("write ")
+            || line.starts_with("if ")
+            || line.starts_with("if_false ")
+            || line.starts_with("goto ")
+            || line == "halt"
+        {
+            pas1.push(line.clone());
+            continue;
+        }
         if let Some((lhs, rhs)) = line.split_once(" = ") {
             let lhs = lhs.trim();
             let parts: Vec<&str> = rhs.trim().split_whitespace().collect();
             if parts.len() == 1 {
-                let rhs_val = constantes.get(parts[0]).map(|v| v.to_string()).unwrap_or_else(|| parts[0].to_string());
+                let raw_tok = parts[0];
+                // Plegado unario `-x` si x es constante
+                if let Some(inner) = raw_tok.strip_prefix('-') {
+                    if let Some(&cv) = constantes.get(inner) {
+                        let neg = match cv {
+                            ConstVal::Int(v) => ConstVal::Int(-v),
+                            ConstVal::Float(f) => ConstVal::Float(-f),
+                        };
+                        let neg_s = neg.format();
+                        constantes.insert(lhs.to_string(), neg);
+                        invalidar_cse(&mut cse, lhs);
+                        mejoras.push(format!("Plegado unario: '{} = -{}' -> '{} = {}'", lhs, inner, lhs, neg_s));
+                        pas1.push(format!("{} = {}", lhs, neg_s));
+                        continue;
+                    }
+                }
+                let rhs_val = constantes
+                    .get(raw_tok)
+                    .map(|v| v.format())
+                    .unwrap_or_else(|| raw_tok.to_string());
                 if lhs == rhs_val {
                     mejoras.push(format!("Mirilla: eliminada copia redundante '{} = {}'", lhs, rhs_val));
                     continue;
                 }
-                if let Ok(v) = rhs_val.parse::<i64>() {
+                if let Some(v) = ConstVal::parse(&rhs_val) {
                     constantes.insert(lhs.to_string(), v);
                 } else {
                     constantes.remove(lhs);
                 }
                 invalidar_cse(&mut cse, lhs);
                 pas1.push(format!("{} = {}", lhs, rhs_val));
-            } else if parts.len() == 3 {
-                let a = constantes.get(parts[0]).map(|v| v.to_string()).unwrap_or_else(|| parts[0].to_string());
-                let op = parts[1];
-                let b = constantes.get(parts[2]).map(|v| v.to_string()).unwrap_or_else(|| parts[2].to_string());
-
-                // Plegado de constantes
-                if let (Ok(va), Ok(vb)) = (a.parse::<i64>(), b.parse::<i64>()) {
-                    let res = match op {
-                        "+" => Some(va + vb),
-                        "-" => Some(va - vb),
-                        "*" => Some(va * vb),
-                        "/" if vb != 0 => Some(va / vb),
-                        "%" if vb != 0 => Some(va % vb),
-                        "<" => Some(if va < vb { 1 } else { 0 }),
-                        "<=" => Some(if va <= vb { 1 } else { 0 }),
-                        ">" => Some(if va > vb { 1 } else { 0 }),
-                        ">=" => Some(if va >= vb { 1 } else { 0 }),
-                        "==" | "===" => Some(if va == vb { 1 } else { 0 }),
-                        "!=" => Some(if va != vb { 1 } else { 0 }),
-                        "<=>" => Some(if va < vb { -1 } else if va > vb { 1 } else { 0 }),
-                        _ => None,
+            } else if parts.len() == 2 && (parts[0] == "int_to_float" || parts[0] == "float_to_int") {
+                let conv_op = parts[0];
+                let arg = constantes
+                    .get(parts[1])
+                    .map(|v| v.format())
+                    .unwrap_or_else(|| parts[1].to_string());
+                if let Some(cv) = ConstVal::parse(&arg) {
+                    let folded = if conv_op == "int_to_float" {
+                        ConstVal::Float(cv.as_f64())
+                    } else {
+                        ConstVal::Int(cv.as_f64().trunc() as i64)
                     };
-                    if let Some(r) = res {
+                    let folded_s = folded.format();
+                    constantes.insert(lhs.to_string(), folded);
+                    invalidar_cse(&mut cse, lhs);
+                    mejoras.push(format!(
+                        "Plegado de conversión: '{} = {} {}' -> '{} = {}'",
+                        lhs, conv_op, arg, lhs, folded_s
+                    ));
+                    pas1.push(format!("{} = {}", lhs, folded_s));
+                    continue;
+                }
+                let expr_key = format!("{} {}", conv_op, arg);
+                if let Some(prev_var) = cse.get(&expr_key).cloned() {
+                    if prev_var != lhs {
+                        mejoras.push(format!("Subexpresión común (CSE): '{}' reutiliza '{}'", expr_key, prev_var));
+                        invalidar_cse(&mut cse, lhs);
+                        constantes.remove(lhs);
+                        pas1.push(format!("{} = {}", lhs, prev_var));
+                        continue;
+                    }
+                }
+                invalidar_cse(&mut cse, lhs);
+                cse.insert(expr_key, lhs.to_string());
+                constantes.remove(lhs);
+                pas1.push(format!("{} = {} {}", lhs, conv_op, arg));
+            } else if parts.len() == 3 {
+                let a = constantes.get(parts[0]).map(|v| v.format()).unwrap_or_else(|| parts[0].to_string());
+                let op = parts[1];
+                let b = constantes.get(parts[2]).map(|v| v.format()).unwrap_or_else(|| parts[2].to_string());
+
+                // Plegado de constantes (int y float)
+                if let (Some(va), Some(vb)) = (ConstVal::parse(&a), ConstVal::parse(&b)) {
+                    let folded: Option<ConstVal> = match (va, vb) {
+                        (ConstVal::Int(ia), ConstVal::Int(ib)) => match op {
+                            "+" => Some(ConstVal::Int(ia.wrapping_add(ib))),
+                            "-" => Some(ConstVal::Int(ia.wrapping_sub(ib))),
+                            "*" => Some(ConstVal::Int(ia.wrapping_mul(ib))),
+                            "/" | "//" if ib != 0 => Some(ConstVal::Int(ia / ib)),
+                            "%" if ib != 0 => Some(ConstVal::Int(ia % ib)),
+                            "^" if ib >= 0 && ib <= 30 => Some(ConstVal::Int(ia.wrapping_pow(ib as u32))),
+                            "<" => Some(ConstVal::Int(if ia < ib { 1 } else { 0 })),
+                            "<=" => Some(ConstVal::Int(if ia <= ib { 1 } else { 0 })),
+                            ">" => Some(ConstVal::Int(if ia > ib { 1 } else { 0 })),
+                            ">=" => Some(ConstVal::Int(if ia >= ib { 1 } else { 0 })),
+                            "==" | "===" => Some(ConstVal::Int(if ia == ib { 1 } else { 0 })),
+                            "!=" => Some(ConstVal::Int(if ia != ib { 1 } else { 0 })),
+                            "<=>" => Some(ConstVal::Int(if ia < ib { -1 } else if ia > ib { 1 } else { 0 })),
+                            _ => None,
+                        },
+                        _ => {
+                            let fa = va.as_f64();
+                            let fb = vb.as_f64();
+                            match op {
+                                "+" => Some(ConstVal::Float(fa + fb)),
+                                "-" => Some(ConstVal::Float(fa - fb)),
+                                "*" => Some(ConstVal::Float(fa * fb)),
+                                "/" if fb != 0.0 => Some(ConstVal::Float(fa / fb)),
+                                "//" if fb != 0.0 => Some(ConstVal::Float((fa / fb).floor())),
+                                "^" => Some(ConstVal::Float(fa.powf(fb))),
+                                "<" => Some(ConstVal::Int(if fa < fb { 1 } else { 0 })),
+                                "<=" => Some(ConstVal::Int(if fa <= fb { 1 } else { 0 })),
+                                ">" => Some(ConstVal::Int(if fa > fb { 1 } else { 0 })),
+                                ">=" => Some(ConstVal::Int(if fa >= fb { 1 } else { 0 })),
+                                "==" | "===" => Some(ConstVal::Int(if fa == fb { 1 } else { 0 })),
+                                "!=" => Some(ConstVal::Int(if fa != fb { 1 } else { 0 })),
+                                "<=>" => Some(ConstVal::Int(if fa < fb { -1 } else if fa > fb { 1 } else { 0 })),
+                                _ => None,
+                            }
+                        }
+                    };
+                    if let Some(r) = folded {
+                        let r_s = r.format();
                         constantes.insert(lhs.to_string(), r);
                         invalidar_cse(&mut cse, lhs);
-                        mejoras.push(format!("Plegado de constantes: '{} = {} {} {}' -> '{} = {}'", lhs, a, op, b, lhs, r));
-                        pas1.push(format!("{} = {}", lhs, r));
+                        mejoras.push(format!("Plegado de constantes: '{} = {} {} {}' -> '{} = {}'", lhs, a, op, b, lhs, r_s));
+                        pas1.push(format!("{} = {}", lhs, r_s));
                         continue;
                     }
                 }
 
-                // Identidades algebraicas (Mirilla)
-                if (op == "+" && b == "0") || (op == "-" && b == "0") || (op == "*" && b == "1") || (op == "/" && b == "1") {
+                // Identidades algebraicas (Mirilla, enteras y flotantes)
+                if (op == "+" && (b == "0" || b == "0.0"))
+                    || (op == "-" && (b == "0" || b == "0.0"))
+                    || (op == "*" && (b == "1" || b == "1.0"))
+                    || (op == "/" && (b == "1" || b == "1.0"))
+                {
                     mejoras.push(format!("Identidad algebraica: '{} = {} {} {}' -> '{} = {}'", lhs, a, op, b, lhs, a));
                     invalidar_cse(&mut cse, lhs);
                     constantes.remove(lhs);
                     pas1.push(format!("{} = {}", lhs, a));
                     continue;
                 }
-                if (op == "+" && a == "0") || (op == "*" && a == "1") {
+                if (op == "+" && (a == "0" || a == "0.0")) || (op == "*" && (a == "1" || a == "1.0")) {
                     mejoras.push(format!("Identidad algebraica: '{} = {} {} {}' -> '{} = {}'", lhs, a, op, b, lhs, b));
                     invalidar_cse(&mut cse, lhs);
                     constantes.remove(lhs);
                     pas1.push(format!("{} = {}", lhs, b));
                     continue;
                 }
-                if op == "*" && (a == "0" || b == "0") {
-                    mejoras.push(format!("Anulación por cero: '{} = {} {} {}' -> '{} = 0'", lhs, a, op, b, lhs));
-                    constantes.insert(lhs.to_string(), 0);
+                if op == "*" && (a == "0" || b == "0" || a == "0.0" || b == "0.0") {
+                    let es_f = a.contains('.') || b.contains('.');
+                    let z_val = if es_f { ConstVal::Float(0.0) } else { ConstVal::Int(0) };
+                    let z_s = z_val.format();
+                    mejoras.push(format!("Anulación por cero: '{} = {} {} {}' -> '{} = {}'", lhs, a, op, b, lhs, z_s));
+                    constantes.insert(lhs.to_string(), z_val);
                     invalidar_cse(&mut cse, lhs);
-                    pas1.push(format!("{} = 0", lhs));
+                    pas1.push(format!("{} = {}", lhs, z_s));
                     continue;
                 }
 
                 // Reducción de fuerza (Mirilla)
-                if op == "*" && b == "2" {
-                    mejoras.push(format!("Reducción de fuerza: '{} = {} * 2' -> '{} = {} + {}'", lhs, a, lhs, a, a));
+                if op == "*" && (b == "2" || b == "2.0") {
+                    mejoras.push(format!("Reducción de fuerza: '{} = {} * {}' -> '{} = {} + {}'", lhs, a, b, lhs, a, a));
                     invalidar_cse(&mut cse, lhs);
                     constantes.remove(lhs);
                     pas1.push(format!("{} = {} + {}", lhs, a, a));
                     continue;
                 }
-                if op == "*" && a == "2" {
-                    mejoras.push(format!("Reducción de fuerza: '{} = 2 * {}' -> '{} = {} + {}'", lhs, b, lhs, b, b));
+                if op == "*" && (a == "2" || a == "2.0") {
+                    mejoras.push(format!("Reducción de fuerza: '{} = {} * {}' -> '{} = {} + {}'", lhs, a, b, lhs, b, b));
                     invalidar_cse(&mut cse, lhs);
                     constantes.remove(lhs);
                     pas1.push(format!("{} = {} + {}", lhs, b, b));
                     continue;
                 }
-                if op == "^" && b == "2" {
-                    mejoras.push(format!("Reducción de fuerza: '{} = {} ^ 2' -> '{} = {} * {}'", lhs, a, lhs, a, a));
+                if op == "^" && (b == "2" || b == "2.0") {
+                    mejoras.push(format!("Reducción de fuerza: '{} = {} ^ {}' -> '{} = {} * {}'", lhs, a, b, lhs, a, a));
                     invalidar_cse(&mut cse, lhs);
                     constantes.remove(lhs);
                     pas1.push(format!("{} = {} * {}", lhs, a, a));
@@ -193,13 +340,36 @@ pub fn optimizar_tac(tac: &str) -> OptimizationReport {
     loop {
         let mut usados: HashSet<String> = HashSet::new();
         for line in &insts {
-            if let Some((_, rhs)) = line.split_once(" = ") {
+            if line.starts_with("WRITE ")
+                || line.starts_with("write ")
+                || line.starts_with("READ ")
+                || line.starts_with("read ")
+                || line.starts_with("if ")
+                || line.starts_with("if_false ")
+                || line.starts_with("goto ")
+            {
+                for tok in line.split_whitespace() {
+                    usados.insert(tok.to_string());
+                    let base = limpiar_prefijo_unario(tok);
+                    if !base.is_empty() {
+                        usados.insert(base.to_string());
+                    }
+                }
+            } else if let Some((_, rhs)) = line.split_once(" = ") {
                 for tok in rhs.split_whitespace() {
                     usados.insert(tok.to_string());
+                    let base = limpiar_prefijo_unario(tok);
+                    if !base.is_empty() {
+                        usados.insert(base.to_string());
+                    }
                 }
             } else {
                 for tok in line.split_whitespace() {
                     usados.insert(tok.to_string());
+                    let base = limpiar_prefijo_unario(tok);
+                    if !base.is_empty() {
+                        usados.insert(base.to_string());
+                    }
                 }
             }
         }

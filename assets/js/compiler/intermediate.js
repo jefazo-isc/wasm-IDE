@@ -24,46 +24,95 @@ const IntermediateCodeGenerator = {
         let tempCounter = 1;
         let labelCounter = 1;
 
+        const tiposVars = {};
+        const recolectarTipos = (n) => {
+            if (!n) return;
+            if ((n.name || '').startsWith('Declaración Variable') && n.children) {
+                let tp = 'int';
+                for (const c of n.children) {
+                    if (c.name && c.name.startsWith('Tipo:')) {
+                        const raw = c.name.replace('Tipo:', '').trim().toLowerCase();
+                        tp = (raw === 'float' || raw === 'double' || raw === 'real') ? 'float'
+                            : (raw === 'bool') ? 'bool' : 'int';
+                        break;
+                    }
+                }
+                for (const c of n.children) {
+                    if (c.name && c.name.startsWith('ID:')) {
+                        const id = c.name.replace('ID:', '').trim();
+                        if (id && !tiposVars[id]) tiposVars[id] = tp;
+                    }
+                }
+            }
+            if (n.children && Array.isArray(n.children)) n.children.forEach(recolectarTipos);
+        };
+        recolectarTipos(ast);
+
         const newtemp = () => `t${tempCounter++}`;
         const newlabel = () => `L${labelCounter++}`;
         const emit = (line) => { output += line + '\n'; };
 
-        // Evaluación de Expresiones en Postorden (x = y op z)
-        const generarExpresion = (nodo) => {
-            if (!nodo) return '';
+        // Evaluación de Expresiones en Postorden (x = y op z) con coerción implícita int -> float
+        const generarExpresionConTipo = (nodo) => {
+            if (!nodo) return { val: '', tipo: 'int' };
 
             const name = nodo.name || '';
 
             // Hojas
             if (name.startsWith('Número: ')) {
-                return name.replace('Número: ', '').trim();
+                const v = name.replace('Número: ', '').trim();
+                return { val: v, tipo: v.includes('.') ? 'float' : 'int' };
             }
             if (name.startsWith('Booleano: ')) {
-                return name.replace('Booleano: ', '').trim();
+                return { val: name.replace('Booleano: ', '').trim(), tipo: 'bool' };
             }
             if (name.startsWith('Identificador: ')) {
-                return name.replace('Identificador: ', '').trim();
+                const id = name.replace('Identificador: ', '').trim();
+                return { val: id, tipo: tiposVars[id] || 'int' };
+            }
+
+            // Conversión explícita
+            if (name.startsWith('Conversión (') && nodo.children && nodo.children[0]) {
+                const target = name.includes('int') ? 'int' : 'float';
+                const inner = generarExpresionConTipo(nodo.children[0]);
+                if (target === 'float' && inner.tipo !== 'float') {
+                    const temp = newtemp();
+                    emit(`${temp} = int_to_float ${inner.val}`);
+                    return { val: temp, tipo: 'float' };
+                }
+                if (target === 'int' && inner.tipo === 'float') {
+                    const temp = newtemp();
+                    emit(`${temp} = float_to_int ${inner.val}`);
+                    return { val: temp, tipo: 'int' };
+                }
+                return { val: inner.val, tipo: target };
             }
 
             // Agrupación
             if (name.startsWith('Agrupación') && nodo.children && nodo.children[0]) {
-                return generarExpresion(nodo.children[0]);
+                return generarExpresionConTipo(nodo.children[0]);
             }
 
             // Unaria
             if (name.startsWith('Op Unaria') && nodo.children && nodo.children[0]) {
-                const operando = generarExpresion(nodo.children[0]);
+                const inner = generarExpresionConTipo(nodo.children[0]);
+                if (name.includes('+') && !name.includes('++')) return inner;
                 const temp = newtemp();
+                const uno = inner.tipo === 'float' ? '1.0' : '1';
                 if (name.includes('!')) {
-                    emit(`${temp} = !${operando}`);
-                } else if (name.includes('-')) {
-                    emit(`${temp} = -${operando}`);
+                    emit(`${temp} = !${inner.val}`);
+                    return { val: temp, tipo: 'bool' };
                 } else if (name.includes('++')) {
-                    emit(`${temp} = ${operando} + 1`);
+                    emit(`${temp} = ${inner.val} + ${uno}`);
+                    return { val: temp, tipo: inner.tipo };
                 } else if (name.includes('--')) {
-                    emit(`${temp} = ${operando} - 1`);
+                    emit(`${temp} = ${inner.val} - ${uno}`);
+                    return { val: temp, tipo: inner.tipo };
+                } else if (name.includes('-')) {
+                    emit(`${temp} = -${inner.val}`);
+                    return { val: temp, tipo: inner.tipo };
                 }
-                return temp;
+                return { val: temp, tipo: inner.tipo };
             }
 
             // Binarias
@@ -89,23 +138,44 @@ const IntermediateCodeGenerator = {
             }
 
             if (op && nodo.children) {
-                let arg1 = '';
-                let arg2 = '';
+                let left = { val: '', tipo: 'int' };
+                let right = { val: '', tipo: 'int' };
                 nodo.children.forEach(c => {
                     if (c.name === 'Izq' || c.name === 'Base') {
-                        if (c.children && c.children[0]) arg1 = generarExpresion(c.children[0]);
+                        if (c.children && c.children[0]) left = generarExpresionConTipo(c.children[0]);
                     } else if (c.name === 'Der' || c.name === 'Exponente') {
-                        if (c.children && c.children[0]) arg2 = generarExpresion(c.children[0]);
+                        if (c.children && c.children[0]) right = generarExpresionConTipo(c.children[0]);
                     }
                 });
 
+                const esRel = ['<', '>', '<=', '>=', '==', '!='].includes(op);
+                const esLog = ['&&', '||'].includes(op);
+                const esFloat = !esLog && op !== '%' && (left.tipo === 'float' || right.tipo === 'float');
+                let arg1 = left.val;
+                let arg2 = right.val;
+                if (esFloat) {
+                    if (left.tipo !== 'float') {
+                        const c1 = newtemp();
+                        emit(`${c1} = int_to_float ${arg1}`);
+                        arg1 = c1;
+                    }
+                    if (right.tipo !== 'float') {
+                        const c2 = newtemp();
+                        emit(`${c2} = int_to_float ${arg2}`);
+                        arg2 = c2;
+                    }
+                }
+
                 const temp = newtemp();
                 emit(`${temp} = ${arg1} ${op} ${arg2}`);
-                return temp;
+                const resTipo = (esRel || esLog) ? 'bool' : (esFloat ? 'float' : 'int');
+                return { val: temp, tipo: resTipo };
             }
 
-            return '';
+            return { val: '', tipo: 'int' };
         };
+
+        const generarExpresion = (nodo) => generarExpresionConTipo(nodo).val;
 
         // Generación de Sentencias y Saltos Condicionales
         const generarSentencias = (nodo) => {
@@ -122,7 +192,13 @@ const IntermediateCodeGenerator = {
                 const valHijo = nodo.children.find(c => c.name === 'Valor');
                 if (valHijo && valHijo.children && valHijo.children[0]) {
                     emit(`; Línea ${linea}`);
-                    const valor = generarExpresion(valHijo.children[0]);
+                    const res = generarExpresionConTipo(valHijo.children[0]);
+                    let valor = res.val;
+                    if (tiposVars[destino] === 'float' && res.tipo !== 'float') {
+                        const conv = newtemp();
+                        emit(`${conv} = int_to_float ${valor}`);
+                        valor = conv;
+                    }
                     emit(`${destino} = ${valor}\n`);
                 }
                 return;
@@ -134,17 +210,18 @@ const IntermediateCodeGenerator = {
                 if (varHijo) {
                     const id = varHijo.name.replace('Variable: ', '').trim();
                     const temp = newtemp();
+                    const uno = tiposVars[id] === 'float' ? '1.0' : '1';
                     emit(`; Línea ${linea}`);
-                    emit(`${temp} = ${id} ${op} 1`);
+                    emit(`${temp} = ${id} ${op} ${uno}`);
                     emit(`${id} = ${temp}\n`);
                 }
                 return;
             }
 
-            if (name.startsWith('Sentencia IN') && nodo.children) {
+            if ((name.startsWith('Sentencia IN') || name === 'Entrada (cin)') && nodo.children) {
                 nodo.children.forEach(c => {
-                    if (c.name && c.name.startsWith('ID: ')) {
-                        const id = c.name.replace('ID: ', '').trim();
+                    if (c.name && (c.name.startsWith('ID: ') || c.name.startsWith('Destino:') || c.name.startsWith('Destino (float):'))) {
+                        const id = c.name.split(':')[1].trim();
                         emit(`; Línea ${linea}`);
                         emit(`READ ${id}\n`);
                     }

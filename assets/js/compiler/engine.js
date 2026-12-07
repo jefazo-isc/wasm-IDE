@@ -24,8 +24,8 @@ const CompilerEngine = {
 
         if (!wasmInitPromise && !wasmLoadAttempted) {
             wasmLoadAttempted = true;
-            const jsUrl = new URL('dist/ide_indomito_compiler.js?v=20261119_1', _compilerBaseUrl).href;
-            const wasmUrl = new URL('dist/ide_indomito_compiler_bg.wasm?v=20261119_1', _compilerBaseUrl).href;
+            const jsUrl = new URL('dist/ide_indomito_compiler.js?v=20261207_2', _compilerBaseUrl).href;
+            const wasmUrl = new URL('dist/ide_indomito_compiler_bg.wasm?v=20261207_2', _compilerBaseUrl).href;
 
             wasmInitPromise = import(jsUrl)
                 .then(async (module) => {
@@ -155,7 +155,7 @@ const CompilerEngine = {
                     else out += `\n> HALT alcanzado en ${state.steps} ciclos.\n`;
                     return { mode: 'tm', success: !state.error, output: out, tmCode: tmRes.codigo_tm, mapaMemoria: tmRes.mapa_memoria, state };
                 }
-                return VirtualMachine.ejecutar(codigoFuente, lang);
+                return VirtualMachine.ejecutar(codigoFuente, lang, inputs);
             }
 
             case 'paradigmas':

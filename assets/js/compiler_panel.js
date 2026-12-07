@@ -335,7 +335,8 @@ async function compilarFase(fase, esTiempoReal = false) {
                 if (!name) return '';
                 let escaped = name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
                 escaped = escaped.replace(/(\[ERROR:[^\]]+\])/g, '<span style="color:#ff6b6b; font-weight:bold; margin-left:4px;">$1</span>');
-                escaped = escaped.replace(/(\[tipo:[^,\]]+(?:,\s*valor:[^\]]+)?\])/g, '<span style="color:#4ec9b0; font-weight:500; margin-left:8px; font-size:12px;">$1</span>');
+                escaped = escaped.replace(/(\[tipo:[^,\]]+(?:,\s*(?:valor|loc):[^\]]+)?\])/g, '<span style="color:#4ec9b0; font-weight:500; margin-left:8px; font-size:12px;">$1</span>');
+                escaped = escaped.replace(/(Coerción implícita \([^)]+\)|Conversión explícita \([^)]+\))/g, '<span style="color:#dcdcaa; font-weight:600;">$1</span>');
                 return escaped;
             }
 
@@ -426,18 +427,21 @@ async function compilarFase(fase, esTiempoReal = false) {
                 <div class="table-container">
                     <table class="lexical-table">
                         <thead>
-                            <tr><th>Identificador</th><th>Tipo / Contexto</th><th>Loc</th><th>Apariciones</th><th>Líneas de Aparición</th></tr>
+                            <tr><th>Identificador</th><th>Tipo / Contexto</th><th>Loc</th><th>Tamaño</th><th>Apariciones</th><th>Líneas de Aparición</th></tr>
                         </thead>
                         <tbody>
             `;
             if (!data.simbolos || data.simbolos.length === 0) {
-                html += `<tr><td colspan="5" style="text-align: center; font-style: italic; color: var(--text-muted);">No se detectaron símbolos</td></tr>`;
+                html += `<tr><td colspan="6" style="text-align: center; font-style: italic; color: var(--text-muted);">No se detectaron símbolos</td></tr>`;
             } else {
                 data.simbolos.forEach(simbolo => {
                     const safeId = simbolo.identificador.replace(/</g, '&lt;').replace(/>/g, '&gt;');
                     const lineasArr = simbolo.lineas ? simbolo.lineas.split(',').map(l => l.trim()).filter(l => l) : [];
                     const totalApariciones = lineasArr.length;
                     const locVal = (simbolo.location !== null && simbolo.location !== undefined) ? simbolo.location : '-';
+                    const tamVal = (simbolo.tamano_bytes !== null && simbolo.tamano_bytes !== undefined)
+                        ? `${simbolo.tamano_bytes}B` + ((simbolo.offset_bytes !== null && simbolo.offset_bytes !== undefined) ? ` (+${simbolo.offset_bytes})` : '')
+                        : '-';
                     // Líneas únicas para el resaltado del gutter
                     const lineasUnicas = [...new Set(lineasArr.map(l => parseInt(l, 10)))];
                     const lineasJSON = JSON.stringify(lineasUnicas);
@@ -452,6 +456,7 @@ async function compilarFase(fase, esTiempoReal = false) {
                             <td><strong>${safeId}</strong></td>
                             <td><span class="badge-tipo badge-id">${simbolo.tipo}</span></td>
                             <td style="text-align: center; font-family: var(--font-mono);">${locVal}</td>
+                            <td style="text-align: center; font-family: var(--font-mono); font-size: 11px;">${tamVal}</td>
                             <td style="text-align: center;"><span class="badge-tipo badge-keyword" style="font-size: 11px; padding: 1px 8px;">${totalApariciones}</span></td>
                             <td style="font-family: var(--font-mono);">${lineasClickables}</td>
                         </tr>
@@ -475,7 +480,7 @@ async function compilarFase(fase, esTiempoReal = false) {
                 if (/^[A-Za-z_][A-Za-z0-9_]*:$/.test(inst.trim())) {
                     return `<span class="tac-label">${escaped}</span>`;
                 }
-                const tokenRegex = /\b(if_false|if_true|if|goto|jmp|je|jne|jl|jg|jle|jge|call|ret|READ|WRITE)\b|(t\d+)\b|(L\d+)\b|([0-9]+(?:\.[0-9]+)?)\b|([\$a-zA-Z_][a-zA-Z0-9_]*)|([=!<>]=|[=+\-*\/^%<>!&|]+)|(\S+)/g;
+                const tokenRegex = /\b(if_false|if_true|if|goto|jmp|je|jne|jl|jg|jle|jge|call|ret|READ|WRITE|int_to_float|float_to_int|halt)\b|(t\d+)\b|(L\d+)\b|([0-9]+(?:\.[0-9]+)?)\b|([\$a-zA-Z_][a-zA-Z0-9_]*)|([=!<>]=|[=+\-*\/^%<>!&|]+)|(\S+)/g;
                 return escaped.replace(tokenRegex, (match, kw, temp, label, num, id, op, other) => {
                     if (kw) return `<span class="tac-keyword">${kw}</span>`;
                     if (temp) return `<span class="tac-temp">${temp}</span>`;
@@ -877,7 +882,7 @@ function leerEntradasTM() {
     const el = document.getElementById('tm_inputs_field');
     if (!el) return [5];
     if (!el.value.trim()) return [];
-    return el.value.split(/[,\s]+/).map(x => parseInt(x, 10)).filter(n => !Number.isNaN(n));
+    return el.value.split(/[,\s]+/).map(x => parseFloat(x)).filter(n => !Number.isNaN(n));
 }
 
 function descargarTmCode() {
@@ -897,14 +902,25 @@ function renderizarPanelEjecucionTM(panelActivo, res) {
     let memHTML = '';
     if (st) {
         const regNames = ['AC (R0)', 'AC1 (R1)', 'R2', 'R3', 'R4', 'GP (R5)', 'MP (R6)', 'PC (R7)'];
+        const fmtReg = (v) => (typeof v === 'number' && !Number.isInteger(v) && typeof TinyMachineVM !== 'undefined')
+            ? TinyMachineVM.formatFloat(v)
+            : v;
         regsHTML = `<div class="tm-regs-grid">` +
-            st.reg.map((v, i) => `<div class="tm-reg-card ${i === 7 ? 'pc-reg' : ''}"><span class="tm-reg-name">${regNames[i]}</span><span class="tm-reg-val">${v}</span></div>`).join('') +
+            st.reg.map((v, i) => `<div class="tm-reg-card ${i === 7 ? 'pc-reg' : ''}"><span class="tm-reg-name">${regNames[i]}</span><span class="tm-reg-val">${fmtReg(v)}</span></div>`).join('') +
             `</div>`;
         const vars = st.mapaMemoria || [];
-        memHTML = `<table class="lexical-table"><thead><tr><th>Loc (dMem)</th><th>Variable</th><th>Valor</th></tr></thead><tbody>` +
+        memHTML = `<table class="lexical-table"><thead><tr><th>Loc (dMem)</th><th>Variable</th><th>Tipo</th><th>Valor</th></tr></thead><tbody>` +
             (vars.length > 0
-                ? vars.map(m => `<tr><td>${m.location}</td><td><strong>${esc(m.variable)}</strong></td><td style="font-family:var(--font-mono);">${st.dMem[m.location]}</td></tr>`).join('')
-                : `<tr><td colspan="3" style="text-align:center; color:var(--text-muted);">Sin variables estáticas</td></tr>`) +
+                ? vars.map(m => {
+                    const rawVal = st.dMem[m.location];
+                    const tipoVar = m.tipo || 'int';
+                    const esTipoReal = /^(float|double|real|decimal)$/i.test(tipoVar);
+                    const dispVal = (esTipoReal && typeof TinyMachineVM !== 'undefined')
+                        ? TinyMachineVM.formatFloat(rawVal)
+                        : rawVal;
+                    return `<tr><td>${m.location}</td><td><strong>${esc(m.variable)}</strong></td><td><span class="badge-tipo badge-id">${esc(tipoVar)}</span></td><td style="font-family:var(--font-mono);">${esc(dispVal)}</td></tr>`;
+                }).join('')
+                : `<tr><td colspan="4" style="text-align:center; color:var(--text-muted);">Sin variables estáticas</td></tr>`) +
             `</tbody></table>`;
     }
 
@@ -918,7 +934,7 @@ function renderizarPanelEjecucionTM(panelActivo, res) {
             <span class="review-pill">Modo: ${esc(langBadge)}</span>
             <span class="review-pill ${st.error ? 'err' : 'ok'}">${st.error ? '✕ Error en VM' : '✓ Ejecución Correcta'}</span>
             <span class="review-pill">Ciclos: ${st.steps}</span>
-            <span class="review-pill">Salidas: [${st.outputs.join(', ')}]</span>
+            <span class="review-pill">Salidas: [${esc(st.outputs.join(', '))}]</span>
         </div>
     ` : '';
 
@@ -935,7 +951,7 @@ function renderizarPanelEjecucionTM(panelActivo, res) {
             ${summaryHTML}
             <div class="tm-input-bar">
                 <label for="tm_inputs_field"><strong>Entradas (IN / read / scanf / input):</strong></label>
-                <input id="tm_inputs_field" type="text" value="${esc(prevInputVal)}" placeholder="Ej: 5 o 10, 10">
+                <input id="tm_inputs_field" type="text" value="${esc(prevInputVal)}" placeholder="Ej: 5 o 1, 18, 5 o 8.5">
             </div>
             <div class="execution-output" style="margin-bottom:10px;">${esc(res.output).split('\n').map((l, i) => `<div class="exec-line"><span class="exec-line-num">${i + 1}</span>${l}</div>`).join('')}</div>
             <h4 style="margin:6px 0;">Registros TM (R0..R7)</h4>

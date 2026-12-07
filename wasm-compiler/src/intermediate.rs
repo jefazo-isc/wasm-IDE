@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use crate::parser::{self, AstNode};
 use crate::lexer;
 use crate::lang::Lenguaje;
+use crate::symbols::{ExprTipo, inferir_tipo_expr, inferir_tipos_variables};
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Cuadruplo {
@@ -72,7 +73,9 @@ fn extraer_destinos_entrada(nodo: &AstNode) -> Option<Vec<String>> {
         let mut dests = Vec::new();
         if let Some(ch) = &nodo.children {
             for c in ch {
-                if c.name.starts_with("Destino:") {
+                if c.name.starts_with("Destino (float):") {
+                    dests.push(c.name.replacen("Destino (float):", "", 1).trim().to_string());
+                } else if c.name.starts_with("Destino:") {
                     dests.push(c.name.replacen("Destino:", "", 1).trim().to_string());
                 } else if c.name.starts_with("ID: ") {
                     dests.push(c.name.replacen("ID: ", "", 1).trim().to_string());
@@ -113,6 +116,7 @@ fn extraer_op_binario(name: &str) -> &'static str {
         return if name.contains('+') { "+" } else { "-" };
     }
     if name.starts_with("Operación Multiplicativa") {
+        if name.contains("//") { return "//"; }
         if name.contains('*') { return "*"; }
         if name.contains('/') { return "/"; }
         if name.contains('%') { return "%"; }
@@ -138,14 +142,18 @@ struct CodeGen {
     temp_counter: usize,
     label_counter: usize,
     output: String,
+    tipos: HashMap<String, ExprTipo>,
+    lang: Lenguaje,
 }
 
 impl CodeGen {
-    fn new() -> Self {
+    fn new(tipos: HashMap<String, ExprTipo>, lang: Lenguaje) -> Self {
         Self {
             temp_counter: 1,
             label_counter: 1,
             output: String::from("--- GENERACIÓN DE CÓDIGO INTERMEDIO (3 Direcciones - Basado en AST) ---\n\n"),
+            tipos,
+            lang,
         }
     }
 
@@ -168,54 +176,95 @@ impl CodeGen {
         self.output.push('\n');
     }
 
-    /// Recorrido en Postorden del subárbol de expresiones
-    /// Estructura fundamental: x = y op z o copias x = y
-    fn generar_expresion(&mut self, nodo: &AstNode) -> String {
+    /// Recorrido en Postorden del subárbol de expresiones (con tipado y coerción int -> float)
+    /// Estructura fundamental: x = y op z, copias x = y, conversiones t = int_to_float x
+    fn generar_expresion(&mut self, nodo: &AstNode) -> (String, ExprTipo) {
         let name = &nodo.name;
 
         // 1. Constantes y Variables (Hojas)
         if name.starts_with("Número: ") {
-            return name.replacen("Número: ", "", 1).trim().to_string();
+            let v = name.replacen("Número: ", "", 1).trim().to_string();
+            let tp = if v.contains('.') { ExprTipo::Float } else { ExprTipo::Int };
+            return (v, tp);
         }
 
         if name.starts_with("Booleano: ") {
-            return name.replacen("Booleano: ", "", 1).trim().to_string();
+            return (name.replacen("Booleano: ", "", 1).trim().to_string(), ExprTipo::Bool);
         }
 
         if name.starts_with("Identificador: ") {
-            return name.replacen("Identificador: ", "", 1).trim().to_string();
+            let id = name.replacen("Identificador: ", "", 1).trim().to_string();
+            let tp = *self.tipos.get(&id).unwrap_or(&ExprTipo::Int);
+            return (id, tp);
         }
 
         if name.starts_with("Cadena: ") {
-            return name.replacen("Cadena: ", "", 1).trim().to_string();
+            return (name.replacen("Cadena: ", "", 1).trim().to_string(), ExprTipo::String);
         }
 
         if name.starts_with("Símbolo: ") {
-            return name.replacen("Símbolo: ", "", 1).trim().to_string();
+            return (name.replacen("Símbolo: ", "", 1).trim().to_string(), ExprTipo::String);
         }
 
         if name.starts_with("Nil:") {
-            return "nil".to_string();
+            return ("nil".to_string(), ExprTipo::Int);
+        }
+
+        if name.starts_with("Conversión (") {
+            let target = if name.contains("int") { ExprTipo::Int } else { ExprTipo::Float };
+            if let Some(children) = &nodo.children {
+                if let Some(child) = children.first() {
+                    let (v, src_t) = self.generar_expresion(child);
+                    if target == ExprTipo::Float && src_t != ExprTipo::Float {
+                        let t = self.new_temp();
+                        self.emit(&format!("{} = int_to_float {}", t, v));
+                        return (t, ExprTipo::Float);
+                    }
+                    if target == ExprTipo::Int && src_t == ExprTipo::Float {
+                        let t = self.new_temp();
+                        self.emit(&format!("{} = float_to_int {}", t, v));
+                        return (t, ExprTipo::Int);
+                    }
+                    return (v, target);
+                }
+            }
+            return (String::new(), target);
         }
 
         if name.starts_with("Método (.") {
             if let Some(children) = &nodo.children {
                 if let Some(recv) = children.first() {
-                    let r = self.generar_expresion(recv);
+                    let (r, r_t) = self.generar_expresion(recv);
                     let m = name.trim_start_matches("Método (.").trim_end_matches(')');
+                    if m == "to_f" {
+                        if r_t != ExprTipo::Float {
+                            let t = self.new_temp();
+                            self.emit(&format!("{} = int_to_float {}", t, r));
+                            return (t, ExprTipo::Float);
+                        }
+                        return (r, ExprTipo::Float);
+                    }
+                    if m == "to_i" {
+                        if r_t == ExprTipo::Float {
+                            let t = self.new_temp();
+                            self.emit(&format!("{} = float_to_int {}", t, r));
+                            return (t, ExprTipo::Int);
+                        }
+                        return (r, ExprTipo::Int);
+                    }
                     let t = self.new_temp();
                     self.emit(&format!("{} = call {}.{}", t, r, m));
-                    return t;
+                    return (t, r_t);
                 }
             }
-            return String::new();
+            return (String::new(), ExprTipo::Int);
         }
 
         if name.starts_with("Llamada: ") {
             let fname = name.replacen("Llamada: ", "", 1).trim().to_string();
             let t = self.new_temp();
             self.emit(&format!("{} = call {}", t, fname));
-            return t;
+            return (t, ExprTipo::Int);
         }
 
         // 2. Agrupación ( )
@@ -225,28 +274,36 @@ impl CodeGen {
                     return self.generar_expresion(child);
                 }
             }
-            return String::new();
+            return (String::new(), ExprTipo::Int);
         }
 
-        // 3. Operación Unaria (!, -, ++, --)
+        // 3. Operación Unaria (!, -, +, ++, --)
         if name.starts_with("Op Unaria") {
             if let Some(children) = &nodo.children {
                 if let Some(hijo) = children.first() {
-                    let operando = self.generar_expresion(hijo);
+                    let (operando, op_t) = self.generar_expresion(hijo);
+                    if name.contains('+') && !name.contains("++") {
+                        return (operando, op_t);
+                    }
                     let temp = self.new_temp();
+                    let uno = if op_t == ExprTipo::Float { "1.0" } else { "1" };
                     if name.contains("!") {
                         self.emit(&format!("{} = !{}", temp, operando));
+                        return (temp, ExprTipo::Bool);
+                    } else if name.contains("--") {
+                        self.emit(&format!("{} = {} - {}", temp, operando, uno));
+                        return (temp, op_t);
+                    } else if name.contains("++") {
+                        self.emit(&format!("{} = {} + {}", temp, operando, uno));
+                        return (temp, op_t);
                     } else if name.contains("-") {
                         self.emit(&format!("{} = -{}", temp, operando));
-                    } else if name.contains("++") {
-                        self.emit(&format!("{} = {} + 1", temp, operando));
-                    } else if name.contains("--") {
-                        self.emit(&format!("{} = {} - 1", temp, operando));
+                        return (temp, op_t);
                     }
-                    return temp;
+                    return (temp, op_t);
                 }
             }
-            return String::new();
+            return (String::new(), ExprTipo::Int);
         }
 
         // 4. Operaciones Binarias (Aritméticas, Relacionales y Lógicas)
@@ -255,32 +312,70 @@ impl CodeGen {
         if !op_simbolo.is_empty() {
             let mut arg1 = String::new();
             let mut arg2 = String::new();
+            let mut t1 = ExprTipo::Int;
+            let mut t2 = ExprTipo::Int;
 
             if let Some(children) = &nodo.children {
                 for c in children {
                     if c.name == "Izq" || c.name == "Base" {
                         if let Some(gc) = &c.children {
                             if let Some(sub) = gc.first() {
-                                arg1 = self.generar_expresion(sub);
+                                let (a, t) = self.generar_expresion(sub);
+                                arg1 = a;
+                                t1 = t;
                             }
                         }
                     } else if c.name == "Der" || c.name == "Exponente" {
                         if let Some(gc) = &c.children {
                             if let Some(sub) = gc.first() {
-                                arg2 = self.generar_expresion(sub);
+                                let (a, t) = self.generar_expresion(sub);
+                                arg2 = a;
+                                t2 = t;
                             }
                         }
                     }
                 }
             }
 
+            let es_rel = matches!(op_simbolo, "<" | ">" | "<=" | ">=" | "==" | "===" | "!=" | "<=>");
+            let es_log = matches!(op_simbolo, "&&" | "||");
+            let es_float = !es_log
+                && op_simbolo != "%"
+                && op_simbolo != "//"
+                && (t1 == ExprTipo::Float
+                    || t2 == ExprTipo::Float
+                    || (self.lang == Lenguaje::Python && op_simbolo == "/"));
+
+            if es_float {
+                if t1 != ExprTipo::Float {
+                    let c1 = self.new_temp();
+                    self.emit(&format!("{} = int_to_float {}", c1, arg1));
+                    arg1 = c1;
+                }
+                if t2 != ExprTipo::Float {
+                    let c2 = self.new_temp();
+                    self.emit(&format!("{} = int_to_float {}", c2, arg2));
+                    arg2 = c2;
+                }
+            }
+
             // Forma fundamental de 3 direcciones: x = y op z
             let temp = self.new_temp();
             self.emit(&format!("{} = {} {} {}", temp, arg1, op_simbolo, arg2));
-            return temp;
+
+            let res_tipo = if op_simbolo == "<=>" {
+                ExprTipo::Int
+            } else if es_rel || es_log {
+                ExprTipo::Bool
+            } else if es_float {
+                ExprTipo::Float
+            } else {
+                ExprTipo::Int
+            };
+            return (temp, res_tipo);
         }
 
-        String::new()
+        (String::new(), ExprTipo::Int)
     }
 
     /// Recorrido de Sentencias del AST y generación de saltos condicionales
@@ -292,7 +387,13 @@ impl CodeGen {
         if let Some((destino, exp_opt)) = extraer_asignacion(nodo) {
             if let Some(exp_node) = exp_opt {
                 self.emit(&format!("; Línea {}", linea));
-                let valor = self.generar_expresion(exp_node);
+                let (mut valor, val_tipo) = self.generar_expresion(exp_node);
+                let dest_tipo = *self.tipos.get(&destino).unwrap_or(&ExprTipo::Int);
+                if dest_tipo == ExprTipo::Float && val_tipo != ExprTipo::Float {
+                    let conv = self.new_temp();
+                    self.emit(&format!("{} = int_to_float {}", conv, valor));
+                    valor = conv;
+                }
                 self.emit(&format!("{} = {}\n", destino, valor));
             }
             return;
@@ -301,8 +402,13 @@ impl CodeGen {
         // 2. Incremento / Decremento
         if let Some((var_id, op)) = extraer_inc_dec(nodo) {
             let temp = self.new_temp();
+            let uno = if self.tipos.get(&var_id) == Some(&ExprTipo::Float) {
+                "1.0"
+            } else {
+                "1"
+            };
             self.emit(&format!("; Línea {}", linea));
-            self.emit(&format!("{} = {} {} 1", temp, var_id, op));
+            self.emit(&format!("{} = {} {} {}", temp, var_id, op, uno));
             self.emit(&format!("{} = {}\n", var_id, temp));
             return;
         }
@@ -325,7 +431,7 @@ impl CodeGen {
                         let cad = c.name.replacen("Cadena: ", "", 1);
                         self.emit(&format!("WRITE {}", cad));
                     } else {
-                        let val = self.generar_expresion(c);
+                        let (val, _) = self.generar_expresion(c);
                         self.emit(&format!("WRITE {}", val));
                     }
                 }
@@ -348,7 +454,7 @@ impl CodeGen {
                     if c.name == "Condición" {
                         if let Some(cond_nodes) = &c.children {
                             if let Some(cond_exp) = cond_nodes.first() {
-                                let cond_res = self.generar_expresion(cond_exp);
+                                let (cond_res, _) = self.generar_expresion(cond_exp);
                                 self.emit(&format!("if_false {} goto {}", cond_res, l_else));
                             }
                         }
@@ -407,7 +513,7 @@ impl CodeGen {
                     if c.name == "Condición" {
                         if let Some(cond_nodes) = &c.children {
                             if let Some(cond_exp) = cond_nodes.first() {
-                                let cond_res = self.generar_expresion(cond_exp);
+                                let (cond_res, _) = self.generar_expresion(cond_exp);
                                 self.emit(&format!("if_false {} goto {}", cond_res, l_end));
                             }
                         }
@@ -456,7 +562,7 @@ impl CodeGen {
                     if c.name == "Condición" {
                         if let Some(cond_nodes) = &c.children {
                             if let Some(cond_exp) = cond_nodes.first() {
-                                let cond_res = self.generar_expresion(cond_exp);
+                                let (cond_res, _) = self.generar_expresion(cond_exp);
                                 if es_until {
                                     // until se repite MIENTRAS sea falso (sale cuando es verdadero)
                                     self.emit(&format!("if_false {} goto {}\n", cond_res, l_start));
@@ -494,7 +600,8 @@ pub fn generar_con_lenguaje(codigo: &str, lang: Lenguaje) -> String {
     let result_parser = p.parse_con_lenguaje(lang);
 
     if let Some(ast) = result_parser.tree.as_ref() {
-        let mut gen = CodeGen::new();
+        let tipos = inferir_tipos_variables(ast, lang);
+        let mut gen = CodeGen::new(tipos, lang);
         gen.generar_sentencia(ast);
         gen.emit("halt");
         gen.output.push_str("; Generación finalizada exitosamente.\n");
@@ -536,7 +643,9 @@ pub fn generar_avanzado(codigo: &str, lang: Lenguaje) -> IntermediateReport {
         };
     };
 
-    let mut gen = CodeGen::new();
+    let tipos = inferir_tipos_variables(ast, lang);
+
+    let mut gen = CodeGen::new(tipos.clone(), lang);
     gen.generar_sentencia(ast);
     gen.emit("halt");
     gen.output.push_str("; Generación finalizada exitosamente.\n");
@@ -545,16 +654,16 @@ pub fn generar_avanzado(codigo: &str, lang: Lenguaje) -> IntermediateReport {
     let (cuadruplos, triplos) = construir_tuplas_desde_tac(&tac);
 
     let mut polaca = Vec::new();
-    generar_polaca_ast(ast, &mut polaca);
+    generar_polaca_ast(ast, &tipos, lang, &mut polaca);
 
-    let mut pcode_gen = PCodeGen::new();
+    let mut pcode_gen = PCodeGen::new(tipos.clone(), lang);
     pcode_gen.generar(ast);
     pcode_gen.emit("stp");
 
-    let mut sc_gen = ShortCircuitGen::new();
+    let mut sc_gen = ShortCircuitGen::new(tipos.clone(), lang);
     sc_gen.generar(ast);
 
-    let mut bp_gen = BackpatchGen::new();
+    let mut bp_gen = BackpatchGen::new(tipos, lang);
     bp_gen.generar(ast);
     let next = bp_gen.nextinstr();
     bp_gen.emit("halt");
@@ -625,13 +734,26 @@ fn construir_tuplas_desde_tac(tac: &str) -> (Vec<Cuadruplo>, Vec<Triplo>) {
             triplos.push(Triplo { idx, op: "halt".into(), arg1: "-".into(), arg2: "-".into() });
         } else if let Some((lhs, rhs)) = line.split_once(" = ") {
             let lhs = lhs.trim();
-            let parts: Vec<&str> = rhs.trim().split_whitespace().collect();
+            let rhs_t = rhs.trim();
+            let parts: Vec<&str> = rhs_t.split_whitespace().collect();
             if parts.len() == 3 {
                 cuadruplos.push(Cuadruplo { idx, op: parts[1].into(), arg1: parts[0].into(), arg2: parts[2].into(), res: lhs.into() });
                 triplos.push(Triplo { idx, op: parts[1].into(), arg1: resolve_triplo(parts[0], &temp_to_idx), arg2: resolve_triplo(parts[2], &temp_to_idx) });
+            } else if parts.len() == 2 {
+                // Instrucciones unarias / conversión (ej. `t1 = int_to_float x`, `t2 = call f`)
+                cuadruplos.push(Cuadruplo { idx, op: parts[0].into(), arg1: parts[1].into(), arg2: "-".into(), res: lhs.into() });
+                triplos.push(Triplo { idx, op: parts[0].into(), arg1: resolve_triplo(parts[1], &temp_to_idx), arg2: "-".into() });
+            } else if parts.len() == 1 && parts[0].starts_with('!') {
+                let opnd = &parts[0][1..];
+                cuadruplos.push(Cuadruplo { idx, op: "!".into(), arg1: opnd.into(), arg2: "-".into(), res: lhs.into() });
+                triplos.push(Triplo { idx, op: "!".into(), arg1: resolve_triplo(opnd, &temp_to_idx), arg2: "-".into() });
+            } else if parts.len() == 1 && parts[0].starts_with('-') && !parts[0][1..].chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+                let opnd = &parts[0][1..];
+                cuadruplos.push(Cuadruplo { idx, op: "neg".into(), arg1: opnd.into(), arg2: "-".into(), res: lhs.into() });
+                triplos.push(Triplo { idx, op: "neg".into(), arg1: resolve_triplo(opnd, &temp_to_idx), arg2: "-".into() });
             } else {
-                cuadruplos.push(Cuadruplo { idx, op: ":=".into(), arg1: rhs.trim().into(), arg2: "-".into(), res: lhs.into() });
-                triplos.push(Triplo { idx, op: ":=".into(), arg1: lhs.into(), arg2: resolve_triplo(rhs.trim(), &temp_to_idx) });
+                cuadruplos.push(Cuadruplo { idx, op: ":=".into(), arg1: rhs_t.into(), arg2: "-".into(), res: lhs.into() });
+                triplos.push(Triplo { idx, op: ":=".into(), arg1: lhs.into(), arg2: resolve_triplo(rhs_t, &temp_to_idx) });
             }
             if lhs.starts_with('t') && lhs[1..].chars().all(|c| c.is_ascii_digit()) {
                 temp_to_idx.insert(lhs.to_string(), format!("({})", idx));
@@ -642,37 +764,81 @@ fn construir_tuplas_desde_tac(tac: &str) -> (Vec<Cuadruplo>, Vec<Triplo>) {
     (cuadruplos, triplos)
 }
 
-fn extraer_polaca_expr(nodo: &AstNode) -> String {
+fn extraer_polaca_expr(
+    nodo: &AstNode,
+    tipos: &HashMap<String, ExprTipo>,
+    lang: Lenguaje,
+) -> (String, ExprTipo) {
     let name = &nodo.name;
     if name.starts_with("Número: ") {
-        return name.replacen("Número: ", "", 1).trim().to_string();
+        let v = name.replacen("Número: ", "", 1).trim().to_string();
+        let tp = if v.contains('.') { ExprTipo::Float } else { ExprTipo::Int };
+        return (v, tp);
     }
     if name.starts_with("Booleano: ") {
-        return name.replacen("Booleano: ", "", 1).trim().to_string();
+        return (name.replacen("Booleano: ", "", 1).trim().to_string(), ExprTipo::Bool);
     }
     if name.starts_with("Identificador: ") {
-        return name.replacen("Identificador: ", "", 1).trim().to_string();
+        let id = name.replacen("Identificador: ", "", 1).trim().to_string();
+        let tp = *tipos.get(&id).unwrap_or(&ExprTipo::Int);
+        return (id, tp);
     }
     if name.starts_with("Cadena: ") {
-        return name.replacen("Cadena: ", "", 1).trim().to_string();
+        return (name.replacen("Cadena: ", "", 1).trim().to_string(), ExprTipo::String);
     }
     if name.starts_with("Símbolo: ") {
-        return name.replacen("Símbolo: ", "", 1).trim().to_string();
+        return (name.replacen("Símbolo: ", "", 1).trim().to_string(), ExprTipo::String);
+    }
+    if name.starts_with("Conversión (") {
+        let target = if name.contains("int") { ExprTipo::Int } else { ExprTipo::Float };
+        if let Some(ch) = &nodo.children {
+            if let Some(first) = ch.first() {
+                let (s, src_t) = extraer_polaca_expr(first, tipos, lang);
+                if target == ExprTipo::Float && src_t != ExprTipo::Float {
+                    return (format!("{} int_to_float", s), ExprTipo::Float);
+                }
+                if target == ExprTipo::Int && src_t == ExprTipo::Float {
+                    return (format!("{} float_to_int", s), ExprTipo::Int);
+                }
+                return (s, target);
+            }
+        }
+        return (String::new(), target);
+    }
+    if name == "Método (.to_f)" || name == "Método (.to_i)" {
+        let target = if name == "Método (.to_f)" { ExprTipo::Float } else { ExprTipo::Int };
+        if let Some(ch) = &nodo.children {
+            if let Some(first) = ch.first() {
+                let (s, src_t) = extraer_polaca_expr(first, tipos, lang);
+                if target == ExprTipo::Float && src_t != ExprTipo::Float {
+                    return (format!("{} int_to_float", s), ExprTipo::Float);
+                }
+                if target == ExprTipo::Int && src_t == ExprTipo::Float {
+                    return (format!("{} float_to_int", s), ExprTipo::Int);
+                }
+                return (s, target);
+            }
+        }
+        return (String::new(), target);
     }
     if name.starts_with("Agrupación") {
         if let Some(ch) = &nodo.children {
             if let Some(first) = ch.first() {
-                return extraer_polaca_expr(first);
+                return extraer_polaca_expr(first, tipos, lang);
             }
         }
-        return String::new();
+        return (String::new(), ExprTipo::Int);
     }
     if name.starts_with("Op Unaria") {
         if let Some(ch) = &nodo.children {
             if let Some(first) = ch.first() {
-                let s = extraer_polaca_expr(first);
+                let (s, t) = extraer_polaca_expr(first, tipos, lang);
+                if name.contains('+') && !name.contains("++") {
+                    return (s, t);
+                }
                 let op = if name.contains("!") { "!" } else { "neg" };
-                return format!("{} {}", s, op);
+                let rt = if op == "!" { ExprTipo::Bool } else { t };
+                return (format!("{} {}", s, op), rt);
             }
         }
     }
@@ -681,38 +847,80 @@ fn extraer_polaca_expr(nodo: &AstNode) -> String {
         if let Some(ch) = &nodo.children {
             let mut izq = String::new();
             let mut der = String::new();
+            let mut t1 = ExprTipo::Int;
+            let mut t2 = ExprTipo::Int;
             for c in ch {
                 if c.name == "Izq" || c.name == "Base" {
                     if let Some(gc) = &c.children {
-                        if let Some(sub) = gc.first() { izq = extraer_polaca_expr(sub); }
+                        if let Some(sub) = gc.first() {
+                            let (s, t) = extraer_polaca_expr(sub, tipos, lang);
+                            izq = s;
+                            t1 = t;
+                        }
                     }
                 } else if c.name == "Der" || c.name == "Exponente" {
                     if let Some(gc) = &c.children {
-                        if let Some(sub) = gc.first() { der = extraer_polaca_expr(sub); }
+                        if let Some(sub) = gc.first() {
+                            let (s, t) = extraer_polaca_expr(sub, tipos, lang);
+                            der = s;
+                            t2 = t;
+                        }
                     }
                 }
             }
             if !izq.is_empty() && !der.is_empty() {
-                return format!("{} {} {}", izq, der, op_str);
+                let es_rel = matches!(op_str, "<" | ">" | "<=" | ">=" | "==" | "===" | "!=" | "<=>");
+                let es_log = matches!(op_str, "&&" | "||");
+                let es_float = !es_log
+                    && op_str != "%"
+                    && op_str != "//"
+                    && (t1 == ExprTipo::Float
+                        || t2 == ExprTipo::Float
+                        || (lang == Lenguaje::Python && op_str == "/"));
+                if es_float {
+                    if t1 != ExprTipo::Float {
+                        izq = format!("{} int_to_float", izq);
+                    }
+                    if t2 != ExprTipo::Float {
+                        der = format!("{} int_to_float", der);
+                    }
+                }
+                let rt = if es_rel || es_log {
+                    ExprTipo::Bool
+                } else if es_float {
+                    ExprTipo::Float
+                } else {
+                    ExprTipo::Int
+                };
+                return (format!("{} {} {}", izq, der, op_str), rt);
             }
         }
     }
-    String::new()
+    (String::new(), ExprTipo::Int)
 }
 
-fn generar_polaca_ast(nodo: &AstNode, out: &mut Vec<String>) {
+fn generar_polaca_ast(
+    nodo: &AstNode,
+    tipos: &HashMap<String, ExprTipo>,
+    lang: Lenguaje,
+    out: &mut Vec<String>,
+) {
     let name = &nodo.name;
     if let Some((var, expr_opt)) = extraer_asignacion(nodo) {
         if let Some(expr) = expr_opt {
-            let rpn = extraer_polaca_expr(expr);
+            let (mut rpn, rpn_t) = extraer_polaca_expr(expr, tipos, lang);
             if !rpn.is_empty() {
+                if tipos.get(&var) == Some(&ExprTipo::Float) && rpn_t != ExprTipo::Float {
+                    rpn = format!("{} int_to_float", rpn);
+                }
                 out.push(format!("{} {} :=", var, rpn));
             }
         }
         return;
     }
     if let Some((var, op)) = extraer_inc_dec(nodo) {
-        out.push(format!("{} {} 1 {} :=", var, var, op));
+        let uno = if tipos.get(&var) == Some(&ExprTipo::Float) { "1.0" } else { "1" };
+        out.push(format!("{} {} {} {} :=", var, var, uno, op));
         return;
     }
     if let Some(dests) = extraer_destinos_entrada(nodo) {
@@ -724,7 +932,7 @@ fn generar_polaca_ast(nodo: &AstNode, out: &mut Vec<String>) {
     if name == "Salida (cout)" {
         if let Some(ch) = &nodo.children {
             for e in ch {
-                let rpn = extraer_polaca_expr(e);
+                let (rpn, _) = extraer_polaca_expr(e, tipos, lang);
                 if !rpn.is_empty() {
                     out.push(format!("{} write", rpn));
                 }
@@ -734,7 +942,7 @@ fn generar_polaca_ast(nodo: &AstNode, out: &mut Vec<String>) {
     }
     if let Some(ch) = &nodo.children {
         for c in ch {
-            generar_polaca_ast(c, out);
+            generar_polaca_ast(c, tipos, lang, out);
         }
     }
 }
@@ -742,11 +950,13 @@ fn generar_polaca_ast(nodo: &AstNode, out: &mut Vec<String>) {
 struct PCodeGen {
     label_counter: usize,
     code: Vec<String>,
+    tipos: HashMap<String, ExprTipo>,
+    lang: Lenguaje,
 }
 
 impl PCodeGen {
-    fn new() -> Self {
-        Self { label_counter: 1, code: Vec::new() }
+    fn new(tipos: HashMap<String, ExprTipo>, lang: Lenguaje) -> Self {
+        Self { label_counter: 1, code: Vec::new(), tipos, lang }
     }
     fn new_label(&mut self) -> String {
         let l = format!("L{}", self.label_counter);
@@ -756,64 +966,137 @@ impl PCodeGen {
     fn emit(&mut self, inst: &str) {
         self.code.push(inst.to_string());
     }
-    fn gen_expr(&mut self, nodo: &AstNode) {
+    fn gen_expr(&mut self, nodo: &AstNode) -> ExprTipo {
         let name = &nodo.name;
         if name.starts_with("Número: ") {
-            self.emit(&format!("ldc {}", name.replacen("Número: ", "", 1).trim()));
-            return;
+            let v = name.replacen("Número: ", "", 1).trim().to_string();
+            let tp = if v.contains('.') { ExprTipo::Float } else { ExprTipo::Int };
+            self.emit(&format!("ldc {}", v));
+            return tp;
         }
         if name.starts_with("Booleano: ") {
             let v = if name.contains("true") { "1" } else { "0" };
             self.emit(&format!("ldc {}", v));
-            return;
+            return ExprTipo::Bool;
         }
         if name.starts_with("Identificador: ") {
-            self.emit(&format!("lod {}", name.replacen("Identificador: ", "", 1).trim()));
-            return;
+            let id = name.replacen("Identificador: ", "", 1).trim().to_string();
+            let tp = *self.tipos.get(&id).unwrap_or(&ExprTipo::Int);
+            self.emit(&format!("lod {}", id));
+            return tp;
         }
         if name.starts_with("Cadena: ") {
             self.emit(&format!("ldc {}", name.replacen("Cadena: ", "", 1).trim()));
-            return;
+            return ExprTipo::String;
+        }
+        if name.starts_with("Conversión (") {
+            let target = if name.contains("int") { ExprTipo::Int } else { ExprTipo::Float };
+            if let Some(ch) = &nodo.children {
+                if let Some(f) = ch.first() {
+                    let src_t = self.gen_expr(f);
+                    if target == ExprTipo::Float && src_t != ExprTipo::Float {
+                        self.emit("flt");
+                    } else if target == ExprTipo::Int && src_t == ExprTipo::Float {
+                        self.emit("trc");
+                    }
+                }
+            }
+            return target;
+        }
+        if name == "Método (.to_f)" || name == "Método (.to_i)" {
+            let target = if name == "Método (.to_f)" { ExprTipo::Float } else { ExprTipo::Int };
+            if let Some(ch) = &nodo.children {
+                if let Some(f) = ch.first() {
+                    let src_t = self.gen_expr(f);
+                    if target == ExprTipo::Float && src_t != ExprTipo::Float {
+                        self.emit("flt");
+                    } else if target == ExprTipo::Int && src_t == ExprTipo::Float {
+                        self.emit("trc");
+                    }
+                }
+            }
+            return target;
         }
         if name.starts_with("Agrupación") {
             if let Some(ch) = &nodo.children {
-                if let Some(f) = ch.first() { self.gen_expr(f); }
+                if let Some(f) = ch.first() { return self.gen_expr(f); }
             }
-            return;
+            return ExprTipo::Int;
         }
         if name.starts_with("Op Unaria") {
             if let Some(ch) = &nodo.children {
                 if let Some(f) = ch.first() {
-                    self.gen_expr(f);
-                    if name.contains('!') { self.emit("not"); }
-                    else if name.contains('-') { self.emit("neg"); }
+                    let t = self.gen_expr(f);
+                    if name.contains('!') {
+                        self.emit("not");
+                        return ExprTipo::Bool;
+                    } else if name.contains("++") {
+                        self.emit(if t == ExprTipo::Float { "ldc 1.0" } else { "ldc 1" });
+                        self.emit(if t == ExprTipo::Float { "adr" } else { "adi" });
+                        return t;
+                    } else if name.contains("--") {
+                        self.emit(if t == ExprTipo::Float { "ldc 1.0" } else { "ldc 1" });
+                        self.emit(if t == ExprTipo::Float { "sbr" } else { "sbi" });
+                        return t;
+                    } else if name.contains('-') {
+                        self.emit(if t == ExprTipo::Float { "ngr" } else { "neg" });
+                        return t;
+                    }
+                    return t;
                 }
             }
-            return;
+            return ExprTipo::Int;
         }
+
+        let op_sym = extraer_op_binario(name);
+        if op_sym.is_empty() {
+            return ExprTipo::Int;
+        }
+
+        let mut izq_node: Option<&AstNode> = None;
+        let mut der_node: Option<&AstNode> = None;
         if let Some(ch) = &nodo.children {
             for c in ch {
                 if c.name == "Izq" || c.name == "Base" {
-                    if let Some(gc) = &c.children {
-                        if let Some(s) = gc.first() { self.gen_expr(s); }
-                    }
-                }
-            }
-            for c in ch {
-                if c.name == "Der" || c.name == "Exponente" {
-                    if let Some(gc) = &c.children {
-                        if let Some(s) = gc.first() { self.gen_expr(s); }
-                    }
+                    if let Some(gc) = &c.children { izq_node = gc.first(); }
+                } else if c.name == "Der" || c.name == "Exponente" {
+                    if let Some(gc) = &c.children { der_node = gc.first(); }
                 }
             }
         }
-        match extraer_op_binario(name) {
-            "+" => self.emit("adi"),
-            "-" => self.emit("sbi"),
-            "*" => self.emit("mpi"),
-            "/" => self.emit("dvi"),
+
+        let t_izq_est = izq_node.map(|n| inferir_tipo_expr(n, &self.tipos, self.lang)).unwrap_or(ExprTipo::Int);
+        let t_der_est = der_node.map(|n| inferir_tipo_expr(n, &self.tipos, self.lang)).unwrap_or(ExprTipo::Int);
+        let es_rel = matches!(op_sym, "<" | ">" | "<=" | ">=" | "==" | "===" | "!=" | "<=>");
+        let es_log = matches!(op_sym, "&&" | "||");
+        let es_float = !es_log
+            && op_sym != "%"
+            && op_sym != "//"
+            && (t_izq_est == ExprTipo::Float
+                || t_der_est == ExprTipo::Float
+                || (self.lang == Lenguaje::Python && op_sym == "/"));
+
+        if let Some(l) = izq_node {
+            let tl = self.gen_expr(l);
+            if es_float && tl != ExprTipo::Float {
+                self.emit("flt");
+            }
+        }
+        if let Some(r) = der_node {
+            let tr = self.gen_expr(r);
+            if es_float && tr != ExprTipo::Float {
+                self.emit("flt");
+            }
+        }
+
+        match op_sym {
+            "+" => self.emit(if es_float { "adr" } else { "adi" }),
+            "-" => self.emit(if es_float { "sbr" } else { "sbi" }),
+            "*" => self.emit(if es_float { "mpr" } else { "mpi" }),
+            "/" => self.emit(if es_float { "dvr" } else { "dvi" }),
+            "//" => self.emit("dvi"),
             "%" => self.emit("mod"),
-            "^" => self.emit("pow"),
+            "^" => self.emit(if es_float { "powr" } else { "pow" }),
             "<=" => self.emit("leq"),
             ">=" => self.emit("geq"),
             "==" | "===" => self.emit("equ"),
@@ -825,29 +1108,50 @@ impl PCodeGen {
             "||" => self.emit("ior"),
             _ => {}
         }
+
+        if op_sym == "<=>" {
+            ExprTipo::Int
+        } else if es_rel || es_log {
+            ExprTipo::Bool
+        } else if es_float {
+            ExprTipo::Float
+        } else {
+            ExprTipo::Int
+        }
     }
     fn generar(&mut self, nodo: &AstNode) {
         let name = &nodo.name;
         if let Some((var, expr_opt)) = extraer_asignacion(nodo) {
+            let dest_t = *self.tipos.get(&var).unwrap_or(&ExprTipo::Int);
             self.emit(&format!("lda {}", var));
             if let Some(e) = expr_opt {
-                self.gen_expr(e);
+                let rhs_t = self.gen_expr(e);
+                if dest_t == ExprTipo::Float && rhs_t != ExprTipo::Float {
+                    self.emit("flt");
+                }
             }
             self.emit("sto");
             return;
         }
         if let Some((var, op)) = extraer_inc_dec(nodo) {
+            let es_f = self.tipos.get(&var) == Some(&ExprTipo::Float);
             self.emit(&format!("lda {}", var));
             self.emit(&format!("lod {}", var));
-            self.emit("ldc 1");
-            self.emit(if op == "+" { "adi" } else { "sbi" });
+            self.emit(if es_f { "ldc 1.0" } else { "ldc 1" });
+            self.emit(match (op, es_f) {
+                ("+", true) => "adr",
+                ("-", true) => "sbr",
+                ("+", false) => "adi",
+                _ => "sbi",
+            });
             self.emit("sto");
             return;
         }
         if let Some(dests) = extraer_destinos_entrada(nodo) {
             for var in dests {
+                let es_f = self.tipos.get(&var) == Some(&ExprTipo::Float);
                 self.emit(&format!("lda {}", var));
-                self.emit("rdi");
+                self.emit(if es_f { "rdr" } else { "rdi" });
                 self.emit("sto");
             }
             return;
@@ -855,8 +1159,12 @@ impl PCodeGen {
         if name == "Salida (cout)" {
             if let Some(ch) = &nodo.children {
                 for e in ch {
-                    self.gen_expr(e);
-                    self.emit("wri");
+                    let t = self.gen_expr(e);
+                    match t {
+                        ExprTipo::Float => self.emit("wrr"),
+                        ExprTipo::String => self.emit("wrs"),
+                        _ => self.emit("wri"),
+                    }
                 }
             }
             return;
@@ -945,11 +1253,13 @@ struct ShortCircuitGen {
     label_counter: usize,
     temp_counter: usize,
     code: Vec<String>,
+    tipos: HashMap<String, ExprTipo>,
+    lang: Lenguaje,
 }
 
 impl ShortCircuitGen {
-    fn new() -> Self {
-        Self { label_counter: 1, temp_counter: 1, code: Vec::new() }
+    fn new(tipos: HashMap<String, ExprTipo>, lang: Lenguaje) -> Self {
+        Self { label_counter: 1, temp_counter: 1, code: Vec::new(), tipos, lang }
     }
     fn new_label(&mut self) -> String {
         let l = format!("L{}", self.label_counter);
@@ -961,13 +1271,41 @@ impl ShortCircuitGen {
         self.temp_counter += 1;
         t
     }
-    fn gen_atom(&mut self, nodo: &AstNode) -> String {
+    fn gen_atom(&mut self, nodo: &AstNode) -> (String, ExprTipo) {
         let name = &nodo.name;
-        if name.starts_with("Número: ") { return name.replacen("Número: ", "", 1).trim().to_string(); }
-        if name.starts_with("Booleano: ") { return name.replacen("Booleano: ", "", 1).trim().to_string(); }
-        if name.starts_with("Identificador: ") { return name.replacen("Identificador: ", "", 1).trim().to_string(); }
-        if name.starts_with("Cadena: ") { return name.replacen("Cadena: ", "", 1).trim().to_string(); }
-        if name.starts_with("Símbolo: ") { return name.replacen("Símbolo: ", "", 1).trim().to_string(); }
+        if name.starts_with("Número: ") {
+            let v = name.replacen("Número: ", "", 1).trim().to_string();
+            let tp = if v.contains('.') { ExprTipo::Float } else { ExprTipo::Int };
+            return (v, tp);
+        }
+        if name.starts_with("Booleano: ") { return (name.replacen("Booleano: ", "", 1).trim().to_string(), ExprTipo::Bool); }
+        if name.starts_with("Identificador: ") {
+            let id = name.replacen("Identificador: ", "", 1).trim().to_string();
+            let tp = *self.tipos.get(&id).unwrap_or(&ExprTipo::Int);
+            return (id, tp);
+        }
+        if name.starts_with("Cadena: ") { return (name.replacen("Cadena: ", "", 1).trim().to_string(), ExprTipo::String); }
+        if name.starts_with("Símbolo: ") { return (name.replacen("Símbolo: ", "", 1).trim().to_string(), ExprTipo::String); }
+        if name.starts_with("Conversión (") || name == "Método (.to_f)" || name == "Método (.to_i)" {
+            let target = if name.contains("int") || name == "Método (.to_i)" { ExprTipo::Int } else { ExprTipo::Float };
+            if let Some(ch) = &nodo.children {
+                if let Some(f) = ch.first() {
+                    let (v, src_t) = self.gen_atom(f);
+                    if target == ExprTipo::Float && src_t != ExprTipo::Float {
+                        let t = self.new_temp();
+                        self.code.push(format!("{} = int_to_float {}", t, v));
+                        return (t, ExprTipo::Float);
+                    }
+                    if target == ExprTipo::Int && src_t == ExprTipo::Float {
+                        let t = self.new_temp();
+                        self.code.push(format!("{} = float_to_int {}", t, v));
+                        return (t, ExprTipo::Int);
+                    }
+                    return (v, target);
+                }
+            }
+            return ("0".to_string(), target);
+        }
         if name.starts_with("Agrupación") {
             if let Some(ch) = &nodo.children {
                 if let Some(f) = ch.first() { return self.gen_atom(f); }
@@ -976,31 +1314,72 @@ impl ShortCircuitGen {
         if name.starts_with("Op Unaria") {
             if let Some(ch) = &nodo.children {
                 if let Some(f) = ch.first() {
-                    let s = self.gen_atom(f);
+                    let (s, st) = self.gen_atom(f);
+                    if name.contains('+') && !name.contains("++") {
+                        return (s, st);
+                    }
                     let t = self.new_temp();
-                    let op = if name.contains('!') { "!" } else { "-" };
-                    self.code.push(format!("{} = {}{}", t, op, s));
-                    return t;
+                    let uno = if st == ExprTipo::Float { "1.0" } else { "1" };
+                    if name.contains('!') {
+                        self.code.push(format!("{} = !{}", t, s));
+                        return (t, ExprTipo::Bool);
+                    } else if name.contains("++") {
+                        self.code.push(format!("{} = {} + {}", t, s, uno));
+                        return (t, st);
+                    } else if name.contains("--") {
+                        self.code.push(format!("{} = {} - {}", t, s, uno));
+                        return (t, st);
+                    } else {
+                        self.code.push(format!("{} = -{}", t, s));
+                        return (t, st);
+                    }
                 }
             }
         }
         if let Some(ch) = &nodo.children {
             let mut l = String::new();
             let mut r = String::new();
+            let mut tl = ExprTipo::Int;
+            let mut tr = ExprTipo::Int;
             for c in ch {
                 if c.name == "Izq" || c.name == "Base" {
-                    if let Some(gc) = &c.children { if let Some(s) = gc.first() { l = self.gen_atom(s); } }
+                    if let Some(gc) = &c.children { if let Some(s) = gc.first() { (l, tl) = self.gen_atom(s); } }
                 } else if c.name == "Der" || c.name == "Exponente" {
-                    if let Some(gc) = &c.children { if let Some(s) = gc.first() { r = self.gen_atom(s); } }
+                    if let Some(gc) = &c.children { if let Some(s) = gc.first() { (r, tr) = self.gen_atom(s); } }
                 }
             }
             let op_found = extraer_op_binario(name);
             let op = if op_found.is_empty() { "+" } else { op_found };
+            let es_rel = matches!(op, "<" | ">" | "<=" | ">=" | "==" | "===" | "!=" | "<=>");
+            let es_log = matches!(op, "&&" | "||");
+            let es_float = !es_log && op != "%" && op != "//"
+                && (tl == ExprTipo::Float || tr == ExprTipo::Float || (self.lang == Lenguaje::Python && op == "/"));
+            if es_float {
+                if tl != ExprTipo::Float {
+                    let c1 = self.new_temp();
+                    self.code.push(format!("{} = int_to_float {}", c1, l));
+                    l = c1;
+                }
+                if tr != ExprTipo::Float {
+                    let c2 = self.new_temp();
+                    self.code.push(format!("{} = int_to_float {}", c2, r));
+                    r = c2;
+                }
+            }
             let t = self.new_temp();
             self.code.push(format!("{} = {} {} {}", t, l, op, r));
-            return t;
+            let rt = if op == "<=>" {
+                ExprTipo::Int
+            } else if es_rel || es_log {
+                ExprTipo::Bool
+            } else if es_float {
+                ExprTipo::Float
+            } else {
+                ExprTipo::Int
+            };
+            return (t, rt);
         }
-        "0".to_string()
+        ("0".to_string(), ExprTipo::Int)
     }
     fn gen_bool(&mut self, nodo: &AstNode, l_true: &str, l_false: &str) {
         let name = &nodo.name;
@@ -1055,24 +1434,36 @@ impl ShortCircuitGen {
             }
             return;
         }
-        if name.starts_with("Operación Relacional:") {
+        if name.starts_with("Operación Relacional") {
             let mut l = String::new();
             let mut r = String::new();
+            let mut tl = ExprTipo::Int;
+            let mut tr = ExprTipo::Int;
             if let Some(ch) = &nodo.children {
                 for c in ch {
                     if c.name == "Izq" {
-                        if let Some(gc) = &c.children { if let Some(s) = gc.first() { l = self.gen_atom(s); } }
+                        if let Some(gc) = &c.children { if let Some(s) = gc.first() { (l, tl) = self.gen_atom(s); } }
                     } else if c.name == "Der" {
-                        if let Some(gc) = &c.children { if let Some(s) = gc.first() { r = self.gen_atom(s); } }
+                        if let Some(gc) = &c.children { if let Some(s) = gc.first() { (r, tr) = self.gen_atom(s); } }
                     }
                 }
             }
-            let op = name.split(':').nth(1).unwrap_or("==").trim();
+            if tl == ExprTipo::Float && tr != ExprTipo::Float {
+                let c2 = self.new_temp();
+                self.code.push(format!("{} = int_to_float {}", c2, r));
+                r = c2;
+            } else if tr == ExprTipo::Float && tl != ExprTipo::Float {
+                let c1 = self.new_temp();
+                self.code.push(format!("{} = int_to_float {}", c1, l));
+                l = c1;
+            }
+            let op_found = extraer_op_binario(name);
+            let op = if op_found.is_empty() { "==" } else { op_found };
             self.code.push(format!("if {} {} {} goto {}", l, op, r, l_true));
             self.code.push(format!("goto {}", l_false));
             return;
         }
-        let v = self.gen_atom(nodo);
+        let (v, _) = self.gen_atom(nodo);
         self.code.push(format!("if {} != 0 goto {}", v, l_true));
         self.code.push(format!("goto {}", l_false));
     }
@@ -1080,14 +1471,20 @@ impl ShortCircuitGen {
         let name = &nodo.name;
         if let Some((var, expr_opt)) = extraer_asignacion(nodo) {
             if let Some(e) = expr_opt {
-                let v = self.gen_atom(e);
+                let (mut v, vt) = self.gen_atom(e);
+                if self.tipos.get(&var) == Some(&ExprTipo::Float) && vt != ExprTipo::Float {
+                    let c = self.new_temp();
+                    self.code.push(format!("{} = int_to_float {}", c, v));
+                    v = c;
+                }
                 self.code.push(format!("{} = {}", var, v));
             }
             return;
         }
         if let Some((var, op)) = extraer_inc_dec(nodo) {
             let t = self.new_temp();
-            self.code.push(format!("{} = {} {} 1", t, var, op));
+            let uno = if self.tipos.get(&var) == Some(&ExprTipo::Float) { "1.0" } else { "1" };
+            self.code.push(format!("{} = {} {} {}", t, var, op, uno));
             self.code.push(format!("{} = {}", var, t));
             return;
         }
@@ -1100,7 +1497,7 @@ impl ShortCircuitGen {
         if name == "Salida (cout)" {
             if let Some(ch) = &nodo.children {
                 for e in ch {
-                    let v = self.gen_atom(e);
+                    let (v, _) = self.gen_atom(e);
                     self.code.push(format!("WRITE {}", v));
                 }
             }
@@ -1191,17 +1588,24 @@ struct BackpatchGen {
     instrucciones: Vec<String>,
     eventos: Vec<String>,
     temp_counter: usize,
+    tipos: HashMap<String, ExprTipo>,
+    lang: Lenguaje,
 }
 
 impl BackpatchGen {
-    fn new() -> Self {
-        Self { instrucciones: Vec::new(), eventos: Vec::new(), temp_counter: 1 }
+    fn new(tipos: HashMap<String, ExprTipo>, lang: Lenguaje) -> Self {
+        Self { instrucciones: Vec::new(), eventos: Vec::new(), temp_counter: 1, tipos, lang }
     }
     fn nextinstr(&self) -> usize {
         self.instrucciones.len()
     }
     fn emit(&mut self, s: &str) {
         self.instrucciones.push(s.to_string());
+    }
+    fn new_temp(&mut self) -> String {
+        let t = format!("t{}", self.temp_counter);
+        self.temp_counter += 1;
+        t
     }
     fn backpatch(&mut self, lista: &[usize], destino: usize) {
         if lista.is_empty() { return; }
@@ -1213,13 +1617,41 @@ impl BackpatchGen {
         let items = lista.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(", ");
         self.eventos.push(format!("backpatch([{}], {})", items, destino));
     }
-    fn gen_expr(&mut self, nodo: &AstNode) -> String {
+    fn gen_expr(&mut self, nodo: &AstNode) -> (String, ExprTipo) {
         let name = &nodo.name;
-        if name.starts_with("Número: ") { return name.replacen("Número: ", "", 1).trim().to_string(); }
-        if name.starts_with("Booleano: ") { return name.replacen("Booleano: ", "", 1).trim().to_string(); }
-        if name.starts_with("Identificador: ") { return name.replacen("Identificador: ", "", 1).trim().to_string(); }
-        if name.starts_with("Cadena: ") { return name.replacen("Cadena: ", "", 1).trim().to_string(); }
-        if name.starts_with("Símbolo: ") { return name.replacen("Símbolo: ", "", 1).trim().to_string(); }
+        if name.starts_with("Número: ") {
+            let v = name.replacen("Número: ", "", 1).trim().to_string();
+            let tp = if v.contains('.') { ExprTipo::Float } else { ExprTipo::Int };
+            return (v, tp);
+        }
+        if name.starts_with("Booleano: ") { return (name.replacen("Booleano: ", "", 1).trim().to_string(), ExprTipo::Bool); }
+        if name.starts_with("Identificador: ") {
+            let id = name.replacen("Identificador: ", "", 1).trim().to_string();
+            let tp = *self.tipos.get(&id).unwrap_or(&ExprTipo::Int);
+            return (id, tp);
+        }
+        if name.starts_with("Cadena: ") { return (name.replacen("Cadena: ", "", 1).trim().to_string(), ExprTipo::String); }
+        if name.starts_with("Símbolo: ") { return (name.replacen("Símbolo: ", "", 1).trim().to_string(), ExprTipo::String); }
+        if name.starts_with("Conversión (") || name == "Método (.to_f)" || name == "Método (.to_i)" {
+            let target = if name.contains("int") || name == "Método (.to_i)" { ExprTipo::Int } else { ExprTipo::Float };
+            if let Some(ch) = &nodo.children {
+                if let Some(f) = ch.first() {
+                    let (v, src_t) = self.gen_expr(f);
+                    if target == ExprTipo::Float && src_t != ExprTipo::Float {
+                        let t = self.new_temp();
+                        self.emit(&format!("{} = int_to_float {}", t, v));
+                        return (t, ExprTipo::Float);
+                    }
+                    if target == ExprTipo::Int && src_t == ExprTipo::Float {
+                        let t = self.new_temp();
+                        self.emit(&format!("{} = float_to_int {}", t, v));
+                        return (t, ExprTipo::Int);
+                    }
+                    return (v, target);
+                }
+            }
+            return ("0".to_string(), target);
+        }
         if name.starts_with("Agrupación") {
             if let Some(ch) = &nodo.children {
                 if let Some(f) = ch.first() { return self.gen_expr(f); }
@@ -1228,33 +1660,72 @@ impl BackpatchGen {
         if name.starts_with("Op Unaria") {
             if let Some(ch) = &nodo.children {
                 if let Some(f) = ch.first() {
-                    let s = self.gen_expr(f);
-                    let t = format!("t{}", self.temp_counter);
-                    self.temp_counter += 1;
-                    let op = if name.contains('!') { "!" } else { "-" };
-                    self.emit(&format!("{} = {}{}", t, op, s));
-                    return t;
+                    let (s, st) = self.gen_expr(f);
+                    if name.contains('+') && !name.contains("++") {
+                        return (s, st);
+                    }
+                    let t = self.new_temp();
+                    let uno = if st == ExprTipo::Float { "1.0" } else { "1" };
+                    if name.contains('!') {
+                        self.emit(&format!("{} = !{}", t, s));
+                        return (t, ExprTipo::Bool);
+                    } else if name.contains("++") {
+                        self.emit(&format!("{} = {} + {}", t, s, uno));
+                        return (t, st);
+                    } else if name.contains("--") {
+                        self.emit(&format!("{} = {} - {}", t, s, uno));
+                        return (t, st);
+                    } else {
+                        self.emit(&format!("{} = -{}", t, s));
+                        return (t, st);
+                    }
                 }
             }
         }
         if let Some(ch) = &nodo.children {
             let mut l = String::new();
             let mut r = String::new();
+            let mut tl = ExprTipo::Int;
+            let mut tr = ExprTipo::Int;
             for c in ch {
                 if c.name == "Izq" || c.name == "Base" {
-                    if let Some(gc) = &c.children { if let Some(s) = gc.first() { l = self.gen_expr(s); } }
+                    if let Some(gc) = &c.children { if let Some(s) = gc.first() { (l, tl) = self.gen_expr(s); } }
                 } else if c.name == "Der" || c.name == "Exponente" {
-                    if let Some(gc) = &c.children { if let Some(s) = gc.first() { r = self.gen_expr(s); } }
+                    if let Some(gc) = &c.children { if let Some(s) = gc.first() { (r, tr) = self.gen_expr(s); } }
                 }
             }
             let op_found = extraer_op_binario(name);
             let op = if op_found.is_empty() { "+" } else { op_found };
-            let t = format!("t{}", self.temp_counter);
-            self.temp_counter += 1;
+            let es_rel = matches!(op, "<" | ">" | "<=" | ">=" | "==" | "===" | "!=" | "<=>");
+            let es_log = matches!(op, "&&" | "||");
+            let es_float = !es_log && op != "%" && op != "//"
+                && (tl == ExprTipo::Float || tr == ExprTipo::Float || (self.lang == Lenguaje::Python && op == "/"));
+            if es_float {
+                if tl != ExprTipo::Float {
+                    let c1 = self.new_temp();
+                    self.emit(&format!("{} = int_to_float {}", c1, l));
+                    l = c1;
+                }
+                if tr != ExprTipo::Float {
+                    let c2 = self.new_temp();
+                    self.emit(&format!("{} = int_to_float {}", c2, r));
+                    r = c2;
+                }
+            }
+            let t = self.new_temp();
             self.emit(&format!("{} = {} {} {}", t, l, op, r));
-            return t;
+            let rt = if op == "<=>" {
+                ExprTipo::Int
+            } else if es_rel || es_log {
+                ExprTipo::Bool
+            } else if es_float {
+                ExprTipo::Float
+            } else {
+                ExprTipo::Int
+            };
+            return (t, rt);
         }
-        "0".to_string()
+        ("0".to_string(), ExprTipo::Int)
     }
     fn gen_bool(&mut self, nodo: &AstNode) -> (Vec<usize>, Vec<usize>) {
         if nodo.name.starts_with("Agrupación") {
@@ -1268,6 +1739,17 @@ impl BackpatchGen {
                     let (t, fl) = self.gen_bool(f);
                     return (fl, t);
                 }
+            }
+        }
+        if nodo.name.starts_with("Booleano:") {
+            let i_jmp = self.nextinstr();
+            self.emit("goto __");
+            if nodo.name.contains("true") {
+                self.eventos.push(format!("truelist = makelist({}), falselist = []", i_jmp));
+                return (vec![i_jmp], vec![]);
+            } else {
+                self.eventos.push(format!("truelist = [], falselist = makelist({})", i_jmp));
+                return (vec![], vec![i_jmp]);
             }
         }
         if nodo.name.contains("&&") {
@@ -1322,19 +1804,31 @@ impl BackpatchGen {
             b1_t.extend(b2_t);
             return (b1_t, b2_f);
         }
-        if nodo.name.starts_with("Operación Relacional:") {
+        if nodo.name.starts_with("Operación Relacional") {
             let mut l = String::new();
             let mut r = String::new();
+            let mut tl = ExprTipo::Int;
+            let mut tr = ExprTipo::Int;
             if let Some(ch) = &nodo.children {
                 for c in ch {
                     if c.name == "Izq" {
-                        if let Some(gc) = &c.children { if let Some(s) = gc.first() { l = self.gen_expr(s); } }
+                        if let Some(gc) = &c.children { if let Some(s) = gc.first() { (l, tl) = self.gen_expr(s); } }
                     } else if c.name == "Der" {
-                        if let Some(gc) = &c.children { if let Some(s) = gc.first() { r = self.gen_expr(s); } }
+                        if let Some(gc) = &c.children { if let Some(s) = gc.first() { (r, tr) = self.gen_expr(s); } }
                     }
                 }
             }
-            let op = nodo.name.split(':').nth(1).unwrap_or("==").trim();
+            if tl == ExprTipo::Float && tr != ExprTipo::Float {
+                let c2 = self.new_temp();
+                self.emit(&format!("{} = int_to_float {}", c2, r));
+                r = c2;
+            } else if tr == ExprTipo::Float && tl != ExprTipo::Float {
+                let c1 = self.new_temp();
+                self.emit(&format!("{} = int_to_float {}", c1, l));
+                l = c1;
+            }
+            let op_found = extraer_op_binario(&nodo.name);
+            let op = if op_found.is_empty() { "==" } else { op_found };
             let i_true = self.nextinstr();
             self.emit(&format!("if {} {} {} goto __", l, op, r));
             let i_false = self.nextinstr();
@@ -1342,7 +1836,7 @@ impl BackpatchGen {
             self.eventos.push(format!("truelist = makelist({}), falselist = makelist({})", i_true, i_false));
             return (vec![i_true], vec![i_false]);
         }
-        let v = self.gen_expr(nodo);
+        let (v, _) = self.gen_expr(nodo);
         let i_true = self.nextinstr();
         self.emit(&format!("if {} != 0 goto __", v));
         let i_false = self.nextinstr();
@@ -1354,15 +1848,20 @@ impl BackpatchGen {
         let name = &nodo.name;
         if let Some((var, expr_opt)) = extraer_asignacion(nodo) {
             if let Some(e) = expr_opt {
-                let v = self.gen_expr(e);
+                let (mut v, vt) = self.gen_expr(e);
+                if self.tipos.get(&var) == Some(&ExprTipo::Float) && vt != ExprTipo::Float {
+                    let c = self.new_temp();
+                    self.emit(&format!("{} = int_to_float {}", c, v));
+                    v = c;
+                }
                 self.emit(&format!("{} = {}", var, v));
             }
             return vec![];
         }
         if let Some((var, op)) = extraer_inc_dec(nodo) {
-            let t = format!("t{}", self.temp_counter);
-            self.temp_counter += 1;
-            self.emit(&format!("{} = {} {} 1", t, var, op));
+            let t = self.new_temp();
+            let uno = if self.tipos.get(&var) == Some(&ExprTipo::Float) { "1.0" } else { "1" };
+            self.emit(&format!("{} = {} {} {}", t, var, op, uno));
             self.emit(&format!("{} = {}", var, t));
             return vec![];
         }
@@ -1375,7 +1874,7 @@ impl BackpatchGen {
         if name == "Salida (cout)" {
             if let Some(ch) = &nodo.children {
                 for e in ch {
-                    let v = self.gen_expr(e);
+                    let (v, _) = self.gen_expr(e);
                     self.emit(&format!("write {}", v));
                 }
             }

@@ -51,7 +51,7 @@ class Parser {
                 return;
             }
             switch (this.current().lexema) {
-                case 'int': case 'float': case 'bool': case 'real':
+                case 'int': case 'float': case 'double': case 'bool': case 'real':
                 case 'if': case 'while': case 'do': case 'cin': case 'cout':
                 case '}': case 'end': case 'else': case 'then':
                     return;
@@ -136,7 +136,7 @@ class Parser {
 
     declaracion() {
         const t = this.current();
-        if (['int', 'float', 'bool', 'real'].includes(t.lexema)) {
+        if (['int', 'float', 'double', 'bool', 'real'].includes(t.lexema)) {
             return this.declaracion_variable();
         } else {
             return this.sentencia();
@@ -146,35 +146,29 @@ class Parser {
     declaracion_variable() {
         const t = this.current();
         const tipo = this.tipo();
-        const ids = this.identificador();
-
-        if (tipo && ids && ids.length > 0) {
-            const nodos = [{ name: 'Tipo: ' + tipo.valor, linea: tipo.linea }];
-            for (const id of ids) {
-                nodos.push({ name: 'ID: ' + id.valor, linea: id.linea });
-            }
-            if (!this.matchLexema(';')) this.synchronize();
-            return {
-                name: 'Declaración Variable',
-                linea: t.linea,
-                children: nodos
-            };
-        }
-        return null;
-    }
-
-    identificador() {
         const ids = [];
-        const t = this.current();
-        if (this.current().tipo === 'ID') {
-            ids.push({ valor: t.lexema, linea: t.linea });
+        const inits = [];
+
+        const first = this.current();
+        if (first.tipo === 'ID') {
+            ids.push({ valor: first.lexema, linea: first.linea });
             this.advance();
+            if (this.current().lexema === '=') {
+                this.advance();
+                const expr = this.expresion();
+                if (expr) inits.push({ id: first, expr });
+            }
             while (this.current().lexema === ',') {
                 this.advance();
                 const t2 = this.current();
-                if (this.current().tipo === 'ID') {
+                if (t2.tipo === 'ID') {
                     ids.push({ valor: t2.lexema, linea: t2.linea });
                     this.advance();
+                    if (this.current().lexema === '=') {
+                        this.advance();
+                        const expr = this.expresion();
+                        if (expr) inits.push({ id: t2, expr });
+                    }
                 } else {
                     this.error("Se esperaba un identificador después de ','");
                     break;
@@ -183,12 +177,38 @@ class Parser {
         } else {
             this.error("Se esperaba un identificador");
         }
-        return ids;
+
+        if (tipo && ids.length > 0) {
+            const nodos = [{ name: 'Tipo: ' + tipo.valor, linea: tipo.linea }];
+            for (const id of ids) {
+                nodos.push({ name: 'ID: ' + id.valor, linea: id.linea });
+            }
+            if (!this.matchLexema(';')) this.synchronize();
+            const declNode = {
+                name: 'Declaración Variable',
+                linea: t.linea,
+                children: nodos
+            };
+            if (inits.length === 0) return declNode;
+            const out = [declNode];
+            for (const item of inits) {
+                out.push({
+                    name: 'Asignación (=)',
+                    linea: item.id.linea,
+                    children: [
+                        { name: 'Variable: ' + item.id.lexema, linea: item.id.linea },
+                        { name: 'Valor', linea: item.id.linea, children: [item.expr] }
+                    ]
+                });
+            }
+            return out;
+        }
+        return null;
     }
 
     tipo() {
         const t = this.current();
-        if (['int', 'float', 'bool', 'real'].includes(t.lexema)) {
+        if (['int', 'float', 'double', 'bool', 'real'].includes(t.lexema)) {
             this.advance();
             return { valor: t.lexema, linea: t.linea };
         }
@@ -280,9 +300,11 @@ class Parser {
             case 'if': return this.seleccion();
             case 'while': return this.iteracion();
             case 'do': return this.repeticion();
+            case 'for': return this.sent_for_c();
+            case 'switch': return this.sent_switch_c();
             case 'cin': return this.sent_in();
             case 'cout': return this.sent_in_out('cout');
-            case 'int': case 'float': case 'bool': case 'real':
+            case 'int': case 'float': case 'double': case 'bool': case 'real': case 'char':
                 this.error("Declaración de variable no permitida en este ámbito");
                 this.panicMode = false;
                 this.declaracion_variable();
@@ -317,6 +339,34 @@ class Parser {
                 linea: t.linea,
                 children: [
                     { name: 'Variable: ' + t.lexema, linea: t.linea }
+                ]
+            };
+        }
+
+        if (['+=', '-=', '*=', '/='].includes(this.current().lexema)) {
+            const opChar = this.current().lexema[0];
+            this.advance();
+            const exp = this.sent_expresion();
+            const opName = (opChar === '+' || opChar === '-')
+                ? `Operación Aditiva (${opChar})`
+                : `Operación Multiplicativa (${opChar})`;
+            return {
+                name: 'Asignación (=)',
+                linea: t.linea,
+                children: [
+                    { name: 'Variable: ' + t.lexema, linea: t.linea },
+                    {
+                        name: 'Valor',
+                        linea: t.linea,
+                        children: [{
+                            name: opName,
+                            linea: t.linea,
+                            children: [
+                                { name: 'Izq', children: [{ name: 'Identificador: ' + t.lexema, linea: t.linea }] },
+                                { name: 'Der', children: exp ? [exp] : [] }
+                            ]
+                        }]
+                    }
                 ]
             };
         }
@@ -369,19 +419,43 @@ class Parser {
         let cuerpoThen = [];
         let cuerpoElse = [];
 
-        if (!this.matchLexema('then')) {
-            this.panicMode = false; // Recuperación inteligente
-        }
-
-        cuerpoThen = this.lista_sentencias(['else', 'end']);
-
-        if (this.current().lexema === 'else') {
+        if (this.current().lexema === '{') {
             this.advance();
-            cuerpoElse = this.lista_sentencias(['end']);
-        }
+            cuerpoThen = this.lista_sentencias();
+            if (!this.matchLexema('}')) this.synchronize();
+            if (this.current().lexema === 'else') {
+                this.advance();
+                if (this.current().lexema === '{') {
+                    this.advance();
+                    cuerpoElse = this.lista_sentencias();
+                    if (!this.matchLexema('}')) this.synchronize();
+                } else if (this.current().lexema === 'if') {
+                    cuerpoElse = [this.seleccion()];
+                } else {
+                    cuerpoElse = this.lista_sentencias(['end']);
+                    if (this.current().lexema === 'end') this.advance();
+                }
+            }
+        } else {
+            if (!this.matchLexema('then')) {
+                this.panicMode = false; // Recuperación inteligente
+            }
 
-        if (!this.matchLexema('end')) {
-            this.synchronize();
+            cuerpoThen = this.lista_sentencias(['else', 'end']);
+
+            if (this.current().lexema === 'else') {
+                this.advance();
+                if (this.current().lexema === '{') {
+                    this.advance();
+                    cuerpoElse = this.lista_sentencias();
+                    if (!this.matchLexema('}')) this.synchronize();
+                } else {
+                    cuerpoElse = this.lista_sentencias(['end']);
+                    if (!this.matchLexema('end')) this.synchronize();
+                }
+            } else if (!this.matchLexema('end')) {
+                this.synchronize();
+            }
         }
 
         const children = [
@@ -397,6 +471,217 @@ class Parser {
             linea: t.linea,
             children: children
         };
+    }
+
+    sent_for_c() {
+        const t = this.current();
+        this.advance(); // for
+        this.matchLexema('(');
+        let initNodes = [];
+        if (this.current().lexema !== ';') {
+            if (['int', 'float', 'double', 'real'].includes(this.current().lexema)) {
+                const decl = this.declaracion_variable();
+                initNodes = Array.isArray(decl) ? decl : (decl ? [decl] : []);
+            } else if (this.current().tipo === 'ID') {
+                initNodes.push(this.asignacion());
+            } else {
+                while (this.current().tipo !== 'EOF' && this.current().lexema !== ';') this.advance();
+                this.matchLexema(';');
+            }
+        } else {
+            this.advance();
+        }
+        const cond = (this.current().lexema !== ';') ? this.expresion() : null;
+        this.matchLexema(';');
+        let step = null;
+        if (this.current().lexema !== ')') {
+            const cur = this.current();
+            if (cur.lexema === '++' || cur.lexema === '--') {
+                const op = cur.lexema;
+                this.advance();
+                const idT = this.current();
+                if (idT.tipo === 'ID') {
+                    this.advance();
+                    step = {
+                        name: 'Asignación (=)', linea: idT.linea,
+                        children: [
+                            { name: 'Variable: ' + idT.lexema, linea: idT.linea },
+                            {
+                                name: 'Valor', linea: idT.linea,
+                                children: [{
+                                    name: `Operación Aditiva (${op === '++' ? '+' : '-'})`, linea: idT.linea,
+                                    children: [
+                                        { name: 'Izq', children: [{ name: 'Identificador: ' + idT.lexema, linea: idT.linea }] },
+                                        { name: 'Der', children: [{ name: 'Número: 1', linea: idT.linea }] }
+                                    ]
+                                }]
+                            }
+                        ]
+                    };
+                }
+            } else if (cur.tipo === 'ID') {
+                const idT = cur;
+                this.advance();
+                if (this.current().lexema === '++' || this.current().lexema === '--') {
+                    const op = this.current().lexema;
+                    this.advance();
+                    step = {
+                        name: 'Asignación (=)', linea: idT.linea,
+                        children: [
+                            { name: 'Variable: ' + idT.lexema, linea: idT.linea },
+                            {
+                                name: 'Valor', linea: idT.linea,
+                                children: [{
+                                    name: `Operación Aditiva (${op === '++' ? '+' : '-'})`, linea: idT.linea,
+                                    children: [
+                                        { name: 'Izq', children: [{ name: 'Identificador: ' + idT.lexema, linea: idT.linea }] },
+                                        { name: 'Der', children: [{ name: 'Número: 1', linea: idT.linea }] }
+                                    ]
+                                }]
+                            }
+                        ]
+                    };
+                } else if (['+=', '-=', '*=', '/='].includes(this.current().lexema)) {
+                    const opChar = this.current().lexema[0];
+                    this.advance();
+                    const val = this.expresion();
+                    const opName = (opChar === '+' || opChar === '-') ? `Operación Aditiva (${opChar})` : `Operación Multiplicativa (${opChar})`;
+                    step = {
+                        name: 'Asignación (=)', linea: idT.linea,
+                        children: [
+                            { name: 'Variable: ' + idT.lexema, linea: idT.linea },
+                            {
+                                name: 'Valor', linea: idT.linea,
+                                children: [{
+                                    name: opName, linea: idT.linea,
+                                    children: [
+                                        { name: 'Izq', children: [{ name: 'Identificador: ' + idT.lexema, linea: idT.linea }] },
+                                        { name: 'Der', children: val ? [val] : [] }
+                                    ]
+                                }]
+                            }
+                        ]
+                    };
+                } else if (this.current().lexema === '=') {
+                    this.advance();
+                    const val = this.expresion();
+                    step = {
+                        name: 'Asignación (=)', linea: idT.linea,
+                        children: [
+                            { name: 'Variable: ' + idT.lexema, linea: idT.linea },
+                            { name: 'Valor', linea: idT.linea, children: val ? [val] : [] }
+                        ]
+                    };
+                }
+            }
+        }
+        while (this.current().tipo !== 'EOF' && this.current().lexema !== ')') this.advance();
+        this.matchLexema(')');
+        let cuerpo = [];
+        if (this.current().lexema === '{') {
+            this.advance();
+            cuerpo = this.lista_sentencias();
+            this.matchLexema('}');
+        } else {
+            const s = this.sentencia();
+            if (s) cuerpo = Array.isArray(s) ? s : [s];
+        }
+        if (step) cuerpo.push(step);
+        const whileNode = {
+            name: 'Bucle WHILE', linea: t.linea,
+            children: [
+                { name: 'Condición', linea: t.linea, children: cond ? [cond] : [] },
+                { name: 'Cuerpo', linea: t.linea, children: cuerpo }
+            ]
+        };
+        return { name: 'Bucle FOR', linea: t.linea, children: [...initNodes, whileNode] };
+    }
+
+    sent_switch_c() {
+        const t = this.current();
+        this.advance(); // switch
+        this.matchLexema('(');
+        const swExpr = this.expresion();
+        this.matchLexema(')');
+        if (!this.matchLexema('{')) {
+            this.synchronize();
+            return { name: 'Sentencia SWITCH', linea: t.linea, children: [] };
+        }
+        const cases = [];
+        let defaultBody = [];
+        while (this.current().tipo !== 'EOF' && this.current().lexema !== '}') {
+            if (this.current().lexema === 'case') {
+                const cLinea = this.current().linea;
+                const vals = [];
+                while (this.current().lexema === 'case') {
+                    this.advance();
+                    const v = this.expresion();
+                    if (v) vals.push(v);
+                    if (!this.matchLexema(':')) this.panicMode = false;
+                }
+                const body = [];
+                while (this.current().tipo !== 'EOF' && !['case', 'default', '}'].includes(this.current().lexema)) {
+                    if (this.current().lexema === 'break') {
+                        this.advance();
+                        if (this.current().lexema === ';') this.advance();
+                        break;
+                    }
+                    const s = this.sentencia();
+                    if (s) body.push(...(Array.isArray(s) ? s : [s]));
+                    if (this.panicMode) this.synchronize();
+                }
+                cases.push({ vals, body, cLinea });
+            } else if (this.current().lexema === 'default') {
+                this.advance();
+                if (!this.matchLexema(':')) this.panicMode = false;
+                while (this.current().tipo !== 'EOF' && !['case', 'default', '}'].includes(this.current().lexema)) {
+                    if (this.current().lexema === 'break') {
+                        this.advance();
+                        if (this.current().lexema === ';') this.advance();
+                        break;
+                    }
+                    const s = this.sentencia();
+                    if (s) defaultBody.push(...(Array.isArray(s) ? s : [s]));
+                    if (this.panicMode) this.synchronize();
+                }
+            } else {
+                this.error(`Se esperaba 'case', 'default' o '}' dentro de switch`);
+                this.advance();
+                this.panicMode = false;
+            }
+        }
+        this.matchLexema('}');
+        let elseNodes = defaultBody;
+        if (swExpr) {
+            for (let i = cases.length - 1; i >= 0; i--) {
+                const { vals, body, cLinea } = cases[i];
+                if (!vals.length) continue;
+                let cond = null;
+                for (const v of vals) {
+                    const eq = {
+                        name: 'Operación Relacional (==)', linea: cLinea,
+                        children: [
+                            { name: 'Izq', linea: cLinea, children: [JSON.parse(JSON.stringify(swExpr))] },
+                            { name: 'Der', linea: cLinea, children: [v] }
+                        ]
+                    };
+                    cond = cond ? {
+                        name: 'Op Lógico (||)', linea: cLinea,
+                        children: [
+                            { name: 'Izq', linea: cLinea, children: [cond] },
+                            { name: 'Der', linea: cLinea, children: [eq] }
+                        ]
+                    } : eq;
+                }
+                const ch = [
+                    { name: 'Condición', linea: cLinea, children: cond ? [cond] : [] },
+                    { name: 'Bloque THEN', linea: cLinea, children: body }
+                ];
+                if (elseNodes.length) ch.push({ name: 'Bloque ELSE', linea: cLinea, children: elseNodes });
+                elseNodes = [{ name: 'Sentencia IF', linea: cLinea, children: ch }];
+            }
+        }
+        return { name: 'Sentencia SWITCH', linea: t.linea, children: elseNodes };
     }
 
     iteracion() {
@@ -492,19 +777,26 @@ class Parser {
         const nodos = [];
 
         if (this.current().lexema === '>>') {
-            this.advance();
+            while (this.current().lexema === '>>') {
+                this.advance();
+                const t2 = this.current();
+                if (t2.tipo === 'ID') {
+                    nodos.push({ name: 'Destino: ' + t2.lexema, linea: t2.linea });
+                    this.advance();
+                } else {
+                    if (!this.panicMode) {
+                        this.error("Se esperaba un identificador");
+                    }
+                    break;
+                }
+            }
         } else {
             this.error("Se esperaba '>>' despues de cin");
             this.panicMode = false;
-        }
-
-        const t2 = this.current();
-        if (t2.tipo === 'ID') {
-            nodos.push({ name: 'Destino: ' + t2.lexema, linea: t2.linea });
-            this.advance();
-        } else {
-            if (!this.panicMode) {
-                this.error("Se esperaba un identificador");
+            const t2 = this.current();
+            if (t2.tipo === 'ID') {
+                nodos.push({ name: 'Destino: ' + t2.lexema, linea: t2.linea });
+                this.advance();
             }
         }
 
@@ -671,7 +963,7 @@ class Parser {
 
     unaria() {
         const t = this.current();
-        if (['!', '-', '++', '--'].includes(t.lexema)) {
+        if (['!', '-', '+', '++', '--'].includes(t.lexema)) {
             this.advance();
             const nodo = this.unaria();
             return {
@@ -685,6 +977,29 @@ class Parser {
 
     componente() {
         const t = this.current();
+
+        if (t.lexema === '(' && this.pos + 2 < this.total && ['float', 'real', 'double', 'int'].includes(this.tokens[this.pos + 1].lexema) && this.tokens[this.pos + 2].lexema === ')') {
+            const target = this.tokens[this.pos + 1].lexema === 'int' ? 'int' : 'float';
+            this.advance(); this.advance(); this.advance();
+            const inner = this.unaria();
+            return {
+                name: `Conversión (${target})`,
+                linea: t.linea,
+                children: inner ? [inner] : []
+            };
+        }
+
+        if (['float', 'real', 'double', 'int'].includes(t.lexema) && this.pos + 1 < this.total && this.tokens[this.pos + 1].lexema === '(') {
+            const target = t.lexema === 'int' ? 'int' : 'float';
+            this.advance(); this.advance();
+            const inner = this.expresion();
+            if (!this.matchLexema(')')) this.synchronize();
+            return {
+                name: `Conversión (${target})`,
+                linea: t.linea,
+                children: inner ? [inner] : []
+            };
+        }
 
         if (t.lexema === '(') {
             this.advance();

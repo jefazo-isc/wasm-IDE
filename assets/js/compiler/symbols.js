@@ -76,7 +76,7 @@ const SymbolTableGenerator = {
                 let i = 0;
                 while (i < tokens.length) {
                     const tok = tokens[i];
-                    if (tok.tipo === 'RESERVADA' && ['int', 'float', 'bool', 'real'].includes(tok.lexema)) {
+                    if (tok.tipo === 'RESERVADA' && ['int', 'float', 'double', 'bool', 'real'].includes(tok.lexema)) {
                         const tipo = tok.lexema;
                         i++;
                         while (i < tokens.length) {
@@ -109,15 +109,36 @@ const SymbolTableGenerator = {
             });
         }
 
-        // Formato para la vista del IDE
+        // Formato para la vista del IDE (incluye loc, tamaño en bytes y offset en orden de declaración - Unidad III)
+        const declOrderKeys = Object.keys(tablaHash);
+        const layoutPorId = {};
+        let nextLoc = 0;
+        let byteCursor = 0;
+        for (const id of declOrderKeys) {
+            const tipo = tablaHash[id].tipo;
+            if (tipo === 'Punto de Entrada') continue;
+            const loc = nextLoc++;
+            const low = String(tipo).toLowerCase();
+            const sz = low.startsWith('double') ? 8 : (low.startsWith('bool') || low.startsWith('char')) ? 1 : 4;
+            const align = sz >= 4 ? 4 : 1;
+            if (byteCursor % align !== 0) byteCursor += align - (byteCursor % align);
+            layoutPorId[id] = { location: loc, tamano_bytes: sz, offset_bytes: byteCursor };
+            byteCursor += sz;
+        }
+
         const output = [];
         const sortedKeys = Object.keys(tablaHash).sort();
         for (const id of sortedKeys) {
             const lineas = tablaHash[id].lineas.sort((a, b) => a - b);
+            const tipo = tablaHash[id].tipo;
+            const lay = layoutPorId[id] || { location: null, tamano_bytes: null, offset_bytes: null };
             output.push({
                 identificador: id,
-                tipo: tablaHash[id].tipo,
-                lineas: lineas.join(', ')
+                tipo,
+                lineas: lineas.join(', '),
+                location: lay.location,
+                tamano_bytes: lay.tamano_bytes,
+                offset_bytes: lay.offset_bytes
             });
         }
 
